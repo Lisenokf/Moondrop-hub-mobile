@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  if (window !== window.top || location.origin !== 'https://hub.moondroplab.tech') return;
+  if (window !== window.top || !['https://hub.moondroplab.tech','https://appassets.androidplatform.net'].includes(location.origin)) return;
   if (!window.HubNative || window.__hubHidInstalled) return;
   window.__hubHidInstalled = true;
   const pending = new Map(), devices = new Map();

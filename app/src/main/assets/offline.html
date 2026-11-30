@@ -1,0 +1,9 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data:; base-uri 'none'; form-action 'none'"><title>Hub Mobile</title><link rel="stylesheet" href="offline.css"><script defer src="peq-core.js"></script><script defer src="offline.js"></script></head><body>
+<main><header><div><small>HUB MOBILE / 0.5 ALPHA</small><h1>FreeDSP Mini</h1></div><span class="pill">ОФЛАЙН</span></header>
+<section class="device"><div><strong id="connection">Не подключён</strong><p id="details">USB · только чтение</p></div><button id="connect" class="accent">Подключить</button></section>
+<p id="message" role="status">Редактор работает без интернета. Подключи ЦАП для считывания параметров.</p>
+<section><div class="section-title"><h2>Параметрический EQ</h2><small>8 полос · 96 кГц</small></div><canvas id="graph" aria-label="График расчётной коррекции эквалайзера"></canvas><div class="legend"><span>● PEQ</span><span class="output">– – с Preamp</span><span id="headroom"></span></div></section>
+<section class="gains"><label>Preamp, дБ<input id="pre" type="number" min="-30" max="12" step=".1" value="0"></label><label>Global Gain, дБ<input id="global" type="number" min="-30" max="12" step=".1" value="0"></label></section>
+<div class="section-title"><h2>Фильтры</h2><small>Локальный черновик</small></div><div id="bands"></div>
+<section class="actions"><button id="read" disabled>Считать из ЦАП</button><button id="save" class="accent">Сохранить черновик</button><button id="restore">Загрузить черновик</button><button id="reset">Сбросить редактор</button></section>
+<footer>В этой версии запись в ЦАП отключена. Изменения фильтров и усиления действуют только на график и локальный черновик. Для аппаратной записи используй онлайн-режим.</footer></main></body></html>

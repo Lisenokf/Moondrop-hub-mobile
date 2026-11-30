@@ -1,4 +1,9 @@
-# Hub Mobile — 0.3.0-alpha
+# Hub Mobile — 0.5.0-alpha
+
+## Offline alpha 0.5
+
+Local responsive UI, no network requests in offline mode. USB reads only (firmware, active slot, pregain, DAC offset, eight PEQ bands), local draft editor and graph. Use Online to return to the existing v0.4 site. No hardware writes from offline mode. Protocol references: Hub Moon public reverse engineering and read_peq_index; Mini response parsing requires physical verification. The graph estimates EQ at 96 kHz and excludes DAC offset. Offline mode does not imply the old online site is offline.
+
 
 Неофициальный экспериментальный WebHID-мост для Moondrop FreeDSP Mini (35D8:98D4). Это исходный проект Android Studio, не готовый APK. Приложение загружает оригинальный сайт https://hub.moondroplab.tech/; веб-интерфейс и серверы остаются под управлением Moondrop. Исходники Trivium не копировались. Реализация написана на Java и JavaScript, с AndroidX WebKit. Прошивку телефона/ЦАП не меняет. Root, Shizuku, Android API 37.1 не нужны.
 
