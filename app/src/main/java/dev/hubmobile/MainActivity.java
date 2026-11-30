@@ -28,50 +28,40 @@ public class MainActivity extends Activity {
     int viewportMode=1;
     static final int[][] VIEWPORTS={{0,0},{1280,800},{1440,900},{1920,1080}};
     static final String[] VIEWPORT_NAMES={"Обычный (как v0.1)","1280 × 800 — крупнее","1440 × 900 — стандарт","1920 × 1080 — больше элементов"};
-    // Scale the complete Android view, not only CSS text. Touch coordinates are
-    // mapped by the normal ViewGroup transform. Keep the actual layout viewport large.
+    // Keep WebView at the Android viewport size. Scaling the native WebView
+    // beyond its parent bounds can make hardware-accelerated tiles disappear.
     class FitViewport extends FrameLayout {
-        int childW, childH; float fit=1f;
         FitViewport(){super(MainActivity.this);setBackgroundColor(0xff101010);}
-        @Override protected void onMeasure(int ws,int hs){
-            int w=MeasureSpec.getSize(ws),h=MeasureSpec.getSize(hs);
-            setMeasuredDimension(w,h);
-            if(web==null)return;
-            if(viewportMode==0||w==0||h==0){childW=w;childH=h;fit=1f;}
-            else {
-                float density=getResources().getDisplayMetrics().density;
-                childW=Math.max(1,Math.round(VIEWPORTS[viewportMode][0]*density));
-                childH=Math.max(1,Math.round(VIEWPORTS[viewportMode][1]*density));
-                fit=Math.min(1f,Math.min(w/(float)childW,h/(float)childH));
-            }
-            web.measure(MeasureSpec.makeMeasureSpec(childW,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(childH,MeasureSpec.EXACTLY));
-        }
-        @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
-            if(web==null)return;
-            int x=Math.max(0,Math.round((getWidth()-childW*fit)/2f));
-            int y=Math.max(0,Math.round((getHeight()-childH*fit)/2f));
-            web.setPivotX(0f);web.setPivotY(0f);web.setScaleX(fit);web.setScaleY(fit);
-            web.layout(x,y,x+childW,y+childH);
-        }
     }
     void configureViewport(){
-        boolean virtual=viewportMode!=0;
         WebSettings settings=web.getSettings();
-        settings.setUseWideViewPort(!virtual);
-        settings.setLoadWithOverviewMode(!virtual);
-        settings.setSupportZoom(!virtual);
-        settings.setBuiltInZoomControls(!virtual);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
         settings.setTextZoom(100);
-        if(virtual){web.setInitialScale(0);web.scrollTo(0,0);}
-        viewport.requestLayout();
-        if(startupScript!=null&&bridgeSource!=null){startupScript.remove();startupScript=WebViewCompat.addDocumentStartJavaScript(web,bridgeSource+viewportScript(),Collections.singleton(ORIGIN));}
-        // Some desktop sites use screen.width rather than the layout viewport.
-        if(trusted(Uri.parse(web.getUrl()==null?"":web.getUrl()))){
-            web.evaluateJavascript("window.__hubFitEnabled="+virtual+";",null);
+        web.setInitialScale(0);
+        if(startupScript!=null&&bridgeSource!=null){
+            startupScript.remove();
+            startupScript=WebViewCompat.addDocumentStartJavaScript(web,bridgeSource+viewportScript(),Collections.singleton(ORIGIN));
+            if(web.getUrl()!=null)web.reload();
         }
     }
-    String viewportScript(){return "\n;(()=>{if(window!==window.top)return;window.__hubFitEnabled="+(viewportMode!=0)+";"+
-        "for(const [k,d] of [['width','innerWidth'],['availWidth','innerWidth'],['height','innerHeight'],['availHeight','innerHeight']]){try{const real=screen[k];Object.defineProperty(screen,k,{configurable:true,get(){return window.__hubFitEnabled?Math.max(real,window[d]||0):real;}});}catch(e){}}})();";}
+    String viewportScript(){
+        if(viewportMode==0)return "";
+        int width=VIEWPORTS[viewportMode][0],height=VIEWPORTS[viewportMode][1];
+        return "\n;(()=>{if(window!==window.top)return;const w="+width+",h="+height+";"+
+            "function fit(){if(!document.head)return false;let m=document.querySelector('meta[name=viewport]');"+
+            "if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}"+
+            "const v='width='+w;if(m.content!==v)m.content=v;return true;}"+
+            "if(!fit()){const mo=new MutationObserver(()=>{if(fit())mo.disconnect()});"+
+            "mo.observe(document,{subtree:true,childList:true});}"+
+            "document.addEventListener('DOMContentLoaded',fit,{once:true});"+
+            "window.addEventListener('load',fit,{once:true});"+
+            "for(const [k,v] of [['width',w],['availWidth',w],['height',h],['availHeight',h]])"+
+            "{try{Object.defineProperty(screen,k,{configurable:true,get(){return v;}})}catch(e){}}"+
+            "})();";
+    }
     void showScreenMenu(){
         String[] options={VIEWPORT_NAMES[0],VIEWPORT_NAMES[1],VIEWPORT_NAMES[2],VIEWPORT_NAMES[3],fullscreen?"Выйти из полноэкранного режима":"Полноэкранный режим","Показать размеры страницы"};
         new AlertDialog.Builder(this).setTitle("Экран").setItems(options,(dialog,index)->{
@@ -119,7 +109,7 @@ public class MainActivity extends Activity {
         web=new WebView(this);viewport=new FitViewport();viewport.addView(web,new FrameLayout.LayoutParams(-1,-1));root.addView(viewport,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         IntentFilter filter=new IntentFilter(PERM);filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,filter);
         WebSettings s=web.getSettings();mobileUa=s.getUserAgentString();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportZoom(true);s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);configureViewport();
-        web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){if(!r.isForMainFrame())return false;if(trusted(r.getUrl()))return false;log("Внешняя навигация заблокирована: "+r.getUrl().getHost());return true;}@Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap f){allowWrites=false;writeSwitch.setChecked(false);eventProxy=null;if(permission!=null){ok(permission,new JSONArray());permission=null;}io.execute(()->closeSession());if(!trusted(Uri.parse(url)))w.stopLoading();}@Override public void onPageFinished(WebView w,String url){if(trusted(Uri.parse(url)))w.evaluateJavascript("window.__hubFitEnabled="+(viewportMode!=0)+";",null);}@Override public void onReceivedError(WebView w,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())log("Ошибка сайта: "+e.getDescription());}});
+        web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){if(!r.isForMainFrame())return false;if(trusted(r.getUrl()))return false;log("Внешняя навигация заблокирована: "+r.getUrl().getHost());return true;}@Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap f){allowWrites=false;writeSwitch.setChecked(false);eventProxy=null;if(permission!=null){ok(permission,new JSONArray());permission=null;}io.execute(()->closeSession());if(!trusted(Uri.parse(url)))w.stopLoading();}@Override public void onPageFinished(WebView w,String url){}@Override public void onReceivedError(WebView w,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())log("Ошибка сайта: "+e.getDescription());}});
         web.setWebChromeClient(new WebChromeClient(){@Override public boolean onConsoleMessage(ConsoleMessage m){log("JS: "+m.message());return true;}@Override public boolean onShowFileChooser(WebView w,ValueCallback<Uri[]> cb,FileChooserParams params){if(!trusted(Uri.parse(w.getUrl()==null?"":w.getUrl())))return false;if(fileCallback!=null)fileCallback.onReceiveValue(null);fileCallback=cb;Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);try{startActivityForResult(pick,PICK);return true;}catch(Exception e){fileCallback=null;cb.onReceiveValue(null);return true;}}});
         if(!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)||!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)){log("Обнови Android System WebView: мост не поддерживается");return;}
         try{Set<String> origins=Collections.singleton(ORIGIN);WebViewCompat.addWebMessageListener(web,"HubNative",origins,(view,message,origin,main,proxy)->{if(main&&trusted(origin)){String data=message.getData();if(data!=null)handle(data,proxy);}});String js;try(InputStream in=getAssets().open("hid.js")){ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);js=out.toString("UTF-8");}bridgeSource=js;startupScript=WebViewCompat.addDocumentStartJavaScript(web,js+viewportScript(),origins);web.loadUrl(ORIGIN+"/");}catch(Exception e){log("Ошибка инициализации: "+e.getMessage());}
@@ -146,19 +136,26 @@ public class MainActivity extends Activity {
     void closeSession(){Session x=session;session=null;if(x!=null)x.close();}
     // USB HID class transport; the audio interfaces are never claimed.
     class Session {
-        final String key; final UsbDeviceConnection conn; UsbInterface iface; UsbEndpoint input,output; JSONArray collections=new JSONArray(); volatile boolean active=true; Thread reader;
+        final String key; final UsbDeviceConnection conn; UsbInterface iface; UsbEndpoint input,output; JSONArray collections=new JSONArray(); volatile boolean active=true; Thread reader; long lastEqFlash=0,lastOffsetFlash=0;
         Session(UsbDevice d)throws Exception{key=d.getDeviceName();conn=usb.openDevice(d);if(conn==null)throw new IOException("openDevice failed");try{List<UsbInterface> hid=new ArrayList<>();for(int i=0;i<d.getInterfaceCount();i++){UsbInterface f=d.getInterface(i);if(f.getInterfaceClass()==UsbConstants.USB_CLASS_HID&&f.getAlternateSetting()==0)hid.add(f);}for(UsbInterface f:hid){if(!conn.claimInterface(f,true))continue;byte[] desc=new byte[4096];int n=conn.controlTransfer(0x81,6,0x2200,f.getId(),desc,desc.length,800);boolean report=n>0&&hasReport(desc,n);log("HID IF "+f.getId()+": descriptor="+n+", report 4B="+report);if(report||(n<=0&&hid.size()==1)){iface=f;collections=describe(desc,Math.max(0,n));break;}conn.releaseInterface(f);}if(iface==null)throw new IOException("No matching HID interface");for(int i=0;i<iface.getEndpointCount();i++){UsbEndpoint e=iface.getEndpoint(i);if(e.getType()!=UsbConstants.USB_ENDPOINT_XFER_INT)continue;if(e.getDirection()==UsbConstants.USB_DIR_IN&&input==null)input=e;else if(e.getDirection()==UsbConstants.USB_DIR_OUT&&output==null)output=e;}if(input==null)throw new IOException("No interrupt IN endpoint");log("HID открыт: IF "+iface.getId()+", OUT="+(output!=null)+", IN max="+input.getMaxPacketSize());}catch(Exception e){if(iface!=null)conn.releaseInterface(iface);conn.close();throw e;}}
         void start(){reader=new Thread(()->{byte[] b=new byte[Math.max(64,input.getMaxPacketSize())];while(active){try{int n=conn.bulkTransfer(input,b,b.length,200);if(!active)break;if(n>0){int id=b[0]&255;if(id!=REPORT){log("RX: unexpected report "+id);continue;}log("RX "+hex(b,n));event(obj("event","inputreport","key",key,"reportId",id,"data",array(b,1,n)));}}catch(Exception e){if(active)log("RX: "+e.getMessage());break;}}},"hub-hid-reader");reader.start();}
         void send(JSONObject m,boolean feature)throws Exception{int id=m.getInt("reportId");if(id!=REPORT)throw new SecurityException("Unsupported report ID: "+id);JSONArray a=m.getJSONArray("data");if(a.length()<2||a.length()>63)throw new IOException("Expected 2..63 payload bytes, got "+a.length());byte[] b=new byte[64];b[0]=(byte)id;for(int i=0;i<a.length();i++){int v=a.getInt(i);if(v<0||v>255)throw new IOException("Invalid byte");b[i+1]=(byte)v;}int cat=b[1]&255, sub=b[2]&255;
             if(feature)throw new SecurityException("Feature writes disabled in alpha");
             if(cat==0x80){/* Read category per published reverse-engineered protocol. */}
-            else if(cat==1&&allowWrites&&(sub==3||sub==9||sub==10||sub==15||sub==35)){validateWrite(b,sub);}
-            else throw new SecurityException("Blocked command category="+cat+" sub="+sub+" (read-only by default)");
-            int n;if(output!=null)n=conn.bulkTransfer(output,b,b.length,1200);else n=conn.controlTransfer(0x21,9,0x0200|id,iface.getId(),b,b.length,1200);log("TX "+hex(b,b.length)+" result="+n);if(n!=b.length)throw new IOException("USB SET_REPORT/OUT returned "+n+" of "+b.length);}
+            else if(cat==1&&allowWrites&&(sub==1||sub==3||sub==4||sub==9||sub==10||sub==15||sub==35)){
+                validateWrite(b,sub);
+                if(sub==1||sub==4){long last=sub==1?lastEqFlash:lastOffsetFlash;
+                    if(last!=0&&SystemClock.elapsedRealtime()-last<2000)throw new SecurityException("Flash save rate limited (2 s)");}
+            }
+            else {log("BLOCKED cat="+cat+" sub="+sub+" enabled="+allowWrites+" packet="+hex(b,Math.min(16,b.length)));
+                throw new SecurityException("Blocked command category="+cat+" sub="+sub+" (not in allowlist or write not enabled)");}
+            int n;if(output!=null)n=conn.bulkTransfer(output,b,b.length,1200);else n=conn.controlTransfer(0x21,9,0x0200|id,iface.getId(),b,b.length,1200);log("TX "+hex(b,b.length)+" result="+n);if(n!=b.length)throw new IOException("USB SET_REPORT/OUT returned "+n+" of "+b.length);
+            if(cat==1&&(sub==1||sub==4)){long now=SystemClock.elapsedRealtime();if(sub==1)lastEqFlash=now;else lastOffsetFlash=now;log("Flash save command submitted (sub="+sub+"); verify after reconnect");}
+        }
         JSONArray getFeature(int id)throws Exception{if(id!=REPORT)throw new SecurityException("Unsupported report ID");byte[] b=new byte[64];int n=conn.controlTransfer(0xa1,1,0x0300|id,iface.getId(),b,b.length,1200);if(n<1|| (b[0]&255)!=id)throw new IOException("GET_REPORT returned "+n);return array(b,1,n);}
         void close(){active=false;if(reader!=null)try{reader.join(450);}catch(InterruptedException ignored){}try{conn.releaseInterface(iface);}finally{conn.close();}log("HID закрыт");}
     }
-    static void validateWrite(byte[] b,int sub){if(sub==3||sub==35){int gain=(short)((b[4]&255)|((b[5]&255)<<8));if(gain>12*256||gain< -30*256)throw new SecurityException("Gain outside alpha limits");}if(sub==15&&(b[4]&255)>7)throw new SecurityException("Invalid preset slot");if(sub==9&&((b[5]&255)>7||(b[36]&255)!=7||(b[34]&255)>5))throw new SecurityException("Invalid PEQ packet");if(sub==10&&(b[3]&255)>7)throw new SecurityException("Invalid band index");}
+    static void validateWrite(byte[] b,int sub){if(sub==1||sub==4){if((b[3]&255)!=0)throw new SecurityException("Invalid flash save frame");for(int i=4;i<64;i++)if(b[i]!=0)throw new SecurityException("Flash save contains unexpected data");}if(sub==3||sub==35){int gain=(short)((b[4]&255)|((b[5]&255)<<8));if(gain>12*256||gain< -30*256)throw new SecurityException("Gain outside alpha limits");}if(sub==15&&(b[4]&255)>7)throw new SecurityException("Invalid preset slot");if(sub==9&&((b[5]&255)>7||(b[36]&255)!=7||(b[34]&255)>5))throw new SecurityException("Invalid PEQ packet");if(sub==10&&(b[3]&255)>7)throw new SecurityException("Invalid band index");}
     static String hex(byte[] b,int n){StringBuilder s=new StringBuilder();for(int i=0;i<Math.min(n,64);i++)s.append(String.format(Locale.ROOT,"%02X ",b[i]&255));return s.toString().trim();}
     static boolean hasReport(byte[] b,int n){for(int i=0;i<n;){int p=b[i++]&255;if(p==0xfe){if(i+2>n)break;int l=b[i]&255;i+=2+l;continue;}int l=p&3;if(l==3)l=4;if(i+l>n)break;if((p&0xfc)==0x84&&l==1&&(b[i]&255)==REPORT)return true;i+=l;}return false;}
     static JSONArray describe(byte[] b,int n){JSONArray result=new JSONArray();int page=0,usage=0,depth=0;for(int i=0;i<n;){int p=b[i++]&255;if(p==0xfe){if(i+2>n)break;int l=b[i]&255;i+=2+l;continue;}int l=p&3;if(l==3)l=4;if(i+l>n)break;int val=0;for(int j=0;j<l;j++)val|=(b[i+j]&255)<<(8*j);i+=l;switch(p&0xfc){case 0x04:page=val;break;case 0x08:usage=val;break;case 0xa0:if(depth++==0)result.put(obj("usagePage",usage>>>16!=0?usage>>>16:page,"usage",usage&65535,"type",val,"children",new JSONArray(),"inputReports",new JSONArray().put(obj("reportId",REPORT,"items",new JSONArray())),"outputReports",new JSONArray().put(obj("reportId",REPORT,"items",new JSONArray())),"featureReports",new JSONArray()));break;case 0xc0:depth=Math.max(0,depth-1);break;}}return result;}
