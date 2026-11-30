@@ -1,4 +1,9 @@
-# Hub Mobile — 0.5.0-alpha
+# Hub Mobile — 0.6.0-alpha
+
+## Offline editor 0.6
+
+Automatically reads all eight bands after USB connection; explicit reread remains. Unsaved editor state is stored in a separate recovery draft before reading. Selected-band mobile editor, precise typed fields, step buttons and logarithmic frequency/Q sliders. Interactive chart with filter markers, exact probe, fixed/auto scale, individual filter and pregain traces. Shelf slope calculation follows Hub Moon's reverse engineering of Moondrop Hub (not ordinary peaking Q), 96 kHz RBJ; 2049+ samples including band centers, warnings for Q2.30 overflow. No measured headphone FR or device measurement is implied. Hardware writes remain disabled offline. Online mode and Java/USB bridge unchanged.
+
 
 ## Offline alpha 0.5
 
