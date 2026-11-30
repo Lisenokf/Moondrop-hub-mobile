@@ -24,6 +24,71 @@ public class MainActivity extends Activity {
     UsbManager usb; WebView web; TextView status; Switch writeSwitch;
     volatile boolean allowWrites=false, destroyed=false;
     boolean desktop=false; String mobileUa;
+    FitViewport viewport; boolean fullscreen=false; ScriptHandler startupScript; String bridgeSource;
+    int viewportMode=1;
+    static final int[][] VIEWPORTS={{0,0},{1280,800},{1440,900},{1920,1080}};
+    static final String[] VIEWPORT_NAMES={"Обычный (как v0.1)","1280 × 800 — крупнее","1440 × 900 — стандарт","1920 × 1080 — больше элементов"};
+    // Scale the complete Android view, not only CSS text. Touch coordinates are
+    // mapped by the normal ViewGroup transform. Keep the actual layout viewport large.
+    class FitViewport extends FrameLayout {
+        int childW, childH; float fit=1f;
+        FitViewport(){super(MainActivity.this);setBackgroundColor(0xff101010);}
+        @Override protected void onMeasure(int ws,int hs){
+            int w=MeasureSpec.getSize(ws),h=MeasureSpec.getSize(hs);
+            setMeasuredDimension(w,h);
+            if(web==null)return;
+            if(viewportMode==0||w==0||h==0){childW=w;childH=h;fit=1f;}
+            else {
+                float density=getResources().getDisplayMetrics().density;
+                childW=Math.max(1,Math.round(VIEWPORTS[viewportMode][0]*density));
+                childH=Math.max(1,Math.round(VIEWPORTS[viewportMode][1]*density));
+                fit=Math.min(1f,Math.min(w/(float)childW,h/(float)childH));
+            }
+            web.measure(MeasureSpec.makeMeasureSpec(childW,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(childH,MeasureSpec.EXACTLY));
+        }
+        @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
+            if(web==null)return;
+            int x=Math.max(0,Math.round((getWidth()-childW*fit)/2f));
+            int y=Math.max(0,Math.round((getHeight()-childH*fit)/2f));
+            web.setPivotX(0f);web.setPivotY(0f);web.setScaleX(fit);web.setScaleY(fit);
+            web.layout(x,y,x+childW,y+childH);
+        }
+    }
+    void configureViewport(){
+        boolean virtual=viewportMode!=0;
+        WebSettings settings=web.getSettings();
+        settings.setUseWideViewPort(!virtual);
+        settings.setLoadWithOverviewMode(!virtual);
+        settings.setSupportZoom(!virtual);
+        settings.setBuiltInZoomControls(!virtual);
+        settings.setTextZoom(100);
+        if(virtual){web.setInitialScale(0);web.scrollTo(0,0);}
+        viewport.requestLayout();
+        if(startupScript!=null&&bridgeSource!=null){startupScript.remove();startupScript=WebViewCompat.addDocumentStartJavaScript(web,bridgeSource+viewportScript(),Collections.singleton(ORIGIN));}
+        // Some desktop sites use screen.width rather than the layout viewport.
+        if(trusted(Uri.parse(web.getUrl()==null?"":web.getUrl()))){
+            web.evaluateJavascript("window.__hubFitEnabled="+virtual+";",null);
+        }
+    }
+    String viewportScript(){return "\n;(()=>{if(window!==window.top)return;window.__hubFitEnabled="+(viewportMode!=0)+";"+
+        "for(const [k,d] of [['width','innerWidth'],['availWidth','innerWidth'],['height','innerHeight'],['availHeight','innerHeight']]){try{const real=screen[k];Object.defineProperty(screen,k,{configurable:true,get(){return window.__hubFitEnabled?Math.max(real,window[d]||0):real;}});}catch(e){}}})();";}
+    void showScreenMenu(){
+        String[] options={VIEWPORT_NAMES[0],VIEWPORT_NAMES[1],VIEWPORT_NAMES[2],VIEWPORT_NAMES[3],fullscreen?"Выйти из полноэкранного режима":"Полноэкранный режим","Показать размеры страницы"};
+        new AlertDialog.Builder(this).setTitle("Экран").setItems(options,(dialog,index)->{
+            if(index<4){viewportMode=index;getPreferences(MODE_PRIVATE).edit().putInt("viewportMode",index).apply();configureViewport();log("Экран: "+VIEWPORT_NAMES[index]);}
+            else if(index==4){fullscreen=!fullscreen;applyFullscreen();}
+            else if(trusted(Uri.parse(web.getUrl()==null?"":web.getUrl()))){web.evaluateJavascript("JSON.stringify({inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,document:[document.documentElement.clientWidth,document.documentElement.clientHeight]})",value->{log("Viewport "+value);new AlertDialog.Builder(this).setTitle("Размеры страницы").setMessage(value).setPositiveButton("OK",null).show();});}
+        }).setNegativeButton("Закрыть",null).show();
+    }
+    void applyFullscreen(){
+        View decor=getWindow().getDecorView();
+        if(Build.VERSION.SDK_INT>=30){WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(fullscreen){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else c.show(WindowInsets.Type.systemBars());}}
+        else decor.setSystemUiVisibility(fullscreen?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY):0);
+        status.setVisibility(fullscreen?View.GONE:View.VISIBLE);
+    }
+    int dp(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
+    void compact(Button b){b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(0);b.setMinimumHeight(0);b.setTextSize(12);b.setPadding(dp(9),0,dp(9),0);b.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(42)));}
+
     volatile Session session; volatile JavaScriptReplyProxy eventProxy;
     Pending permission; ValueCallback<Uri[]> fileCallback; Pending savePending; String saveText;
     static class Pending { final String id; final JavaScriptReplyProxy proxy; Pending(String i,JavaScriptReplyProxy p){id=i;proxy=p;} }
@@ -31,7 +96,7 @@ public class MainActivity extends Activity {
     static JSONArray array(byte[] data,int from,int to){JSONArray a=new JSONArray();for(int i=from;i<to;i++)a.put(data[i]&255);return a;}
     static boolean supported(UsbDevice d){return d!=null&&d.getVendorId()==VID&&d.getProductId()==PID;}
     static boolean trusted(Uri u){return u!=null&&"https".equals(u.getScheme())&&"hub.moondroplab.tech".equals(u.getHost())&&(u.getPort()==-1||u.getPort()==443);}
-    void log(String s){runOnUiThread(()->{if(destroyed)return;String line=String.format(Locale.ROOT,"%tT %s\n",new Date(),s);journal.append(line);if(journal.length()>24000)journal.delete(0,journal.length()-24000);status.setText(s);});}
+    void log(String s){runOnUiThread(()->{if(destroyed)return;String line=String.format(Locale.ROOT,"%tT %s\n",new Date(),s);journal.append(line);if(journal.length()>24000)journal.delete(0,journal.length()-24000);status.setText(s.startsWith("RX ")||s.startsWith("TX ")?(s.length()>24?s.substring(0,24)+" …":s):s);});}
     void reply(Pending p,boolean ok,Object value,String name){if(p==null)return;JSONObject j=ok?obj("id",p.id,"ok",true,"value",value==null?JSONObject.NULL:value):obj("id",p.id,"ok",false,"error",String.valueOf(value),"name",name);runOnUiThread(()->{if(!destroyed)try{p.proxy.postMessage(j.toString());}catch(Exception ignored){}});}
     void ok(Pending p,Object v){reply(p,true,v,null);} void fail(Pending p,Exception e){log("Ошибка: "+e.getMessage());reply(p,false,e.getMessage(),e instanceof SecurityException?"NotAllowedError":"NetworkError");}
     void event(JSONObject j){runOnUiThread(()->{JavaScriptReplyProxy p=eventProxy;if(!destroyed&&p!=null)try{p.postMessage(j.toString());}catch(Exception ignored){}});}
@@ -45,15 +110,19 @@ public class MainActivity extends Activity {
     }};
     @Override public void onCreate(Bundle b){super.onCreate(b);usb=(UsbManager)getSystemService(USB_SERVICE);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff17212a);
-        LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);Button scan=new Button(this);scan.setText("USB");scan.setOnClickListener(v->scan());bar.addView(scan);Button logs=new Button(this);logs.setText("Лог");logs.setOnClickListener(v->showLog());bar.addView(logs);Button reload=new Button(this);reload.setText("↻");reload.setOnClickListener(v->web.reload());bar.addView(reload);Button mode=new Button(this);mode.setText("ПК");mode.setOnClickListener(v->{desktop=!desktop;String ua=mobileUa;if(desktop){java.util.regex.Matcher m=java.util.regex.Pattern.compile("Chrome/([0-9.]+)").matcher(mobileUa);String ver=m.find()?m.group(1):"120.0.0.0";ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/"+ver+" Safari/537.36";}web.getSettings().setUserAgentString(ua);web.reload();});bar.addView(mode);
+        LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);Button screen=new Button(this);screen.setText("Экран");screen.setOnClickListener(v->showScreenMenu());bar.addView(screen);Button scan=new Button(this);scan.setText("USB");scan.setOnClickListener(v->scan());bar.addView(scan);Button logs=new Button(this);logs.setText("Лог");logs.setOnClickListener(v->showLog());bar.addView(logs);Button reload=new Button(this);reload.setText("↻");reload.setOnClickListener(v->web.reload());bar.addView(reload);Button mode=new Button(this);mode.setText("ПК");mode.setOnClickListener(v->{desktop=!desktop;String ua=mobileUa;if(desktop){java.util.regex.Matcher m=java.util.regex.Pattern.compile("Chrome/([0-9.]+)").matcher(mobileUa);String ver=m.find()?m.group(1):"120.0.0.0";ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/"+ver+" Safari/537.36";}web.getSettings().setUserAgentString(ua);web.reload();});bar.addView(mode);
         writeSwitch=new Switch(this);writeSwitch.setText("Запись");bar.addView(writeSwitch);writeSwitch.setOnCheckedChangeListener((button,checked)->{if(!checked){allowWrites=false;return;}new AlertDialog.Builder(this).setTitle("Разрешить изменение DSP?").setMessage("Сохрани текущий пресет, отключи наушники от ушей или выключи усилитель. Разрешаются только известные команды PEQ и Gain. Экспериментальная версия, аппаратная проверка не выполнена.").setPositiveButton("Разрешить",(d,w)->{allowWrites=true;log("Запись разрешена до отключения или перезагрузки страницы");}).setNegativeButton("Отмена",(d,w)->writeSwitch.setChecked(false)).setOnCancelListener(d->writeSwitch.setChecked(false)).show();});
-        root.addView(bar);status=new TextView(this);status.setPadding(12,4,12,4);status.setTextColor(0xffb5c5ce);root.addView(status);web=new WebView(this);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+        for(int j=0;j<bar.getChildCount();j++)if(bar.getChildAt(j) instanceof Button)compact((Button)bar.getChildAt(j));
+        writeSwitch.setTextSize(12);HorizontalScrollView toolbar=new HorizontalScrollView(this);toolbar.setHorizontalScrollBarEnabled(false);toolbar.addView(bar,new FrameLayout.LayoutParams(-2,-2));root.addView(toolbar,new LinearLayout.LayoutParams(-1,-2));
+        status=new TextView(this);status.setSingleLine(true);status.setEllipsize(android.text.TextUtils.TruncateAt.END);status.setTextSize(11);status.setPadding(dp(8),dp(2),dp(8),dp(2));status.setTextColor(0xffb5c5ce);root.addView(status);
+        viewportMode=Math.max(0,Math.min(VIEWPORTS.length-1,getPreferences(MODE_PRIVATE).getInt("viewportMode",1)));
+        web=new WebView(this);viewport=new FitViewport();viewport.addView(web,new FrameLayout.LayoutParams(-1,-1));root.addView(viewport,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         IntentFilter filter=new IntentFilter(PERM);filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,filter);
-        WebSettings s=web.getSettings();mobileUa=s.getUserAgentString();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportZoom(true);s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);
-        web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){if(!r.isForMainFrame())return false;if(trusted(r.getUrl()))return false;log("Внешняя навигация заблокирована: "+r.getUrl().getHost());return true;}@Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap f){allowWrites=false;writeSwitch.setChecked(false);eventProxy=null;if(permission!=null){ok(permission,new JSONArray());permission=null;}io.execute(()->closeSession());if(!trusted(Uri.parse(url)))w.stopLoading();}@Override public void onReceivedError(WebView w,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())log("Ошибка сайта: "+e.getDescription());}});
+        WebSettings s=web.getSettings();mobileUa=s.getUserAgentString();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportZoom(true);s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);configureViewport();
+        web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){if(!r.isForMainFrame())return false;if(trusted(r.getUrl()))return false;log("Внешняя навигация заблокирована: "+r.getUrl().getHost());return true;}@Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap f){allowWrites=false;writeSwitch.setChecked(false);eventProxy=null;if(permission!=null){ok(permission,new JSONArray());permission=null;}io.execute(()->closeSession());if(!trusted(Uri.parse(url)))w.stopLoading();}@Override public void onPageFinished(WebView w,String url){if(trusted(Uri.parse(url)))w.evaluateJavascript("window.__hubFitEnabled="+(viewportMode!=0)+";",null);}@Override public void onReceivedError(WebView w,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())log("Ошибка сайта: "+e.getDescription());}});
         web.setWebChromeClient(new WebChromeClient(){@Override public boolean onConsoleMessage(ConsoleMessage m){log("JS: "+m.message());return true;}@Override public boolean onShowFileChooser(WebView w,ValueCallback<Uri[]> cb,FileChooserParams params){if(!trusted(Uri.parse(w.getUrl()==null?"":w.getUrl())))return false;if(fileCallback!=null)fileCallback.onReceiveValue(null);fileCallback=cb;Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);try{startActivityForResult(pick,PICK);return true;}catch(Exception e){fileCallback=null;cb.onReceiveValue(null);return true;}}});
         if(!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)||!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)){log("Обнови Android System WebView: мост не поддерживается");return;}
-        try{Set<String> origins=Collections.singleton(ORIGIN);WebViewCompat.addWebMessageListener(web,"HubNative",origins,(view,message,origin,main,proxy)->{if(main&&trusted(origin)){String data=message.getData();if(data!=null)handle(data,proxy);}});String js;try(InputStream in=getAssets().open("hid.js")){ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);js=out.toString("UTF-8");}WebViewCompat.addDocumentStartJavaScript(web,js,origins);web.loadUrl(ORIGIN+"/");}catch(Exception e){log("Ошибка инициализации: "+e.getMessage());}
+        try{Set<String> origins=Collections.singleton(ORIGIN);WebViewCompat.addWebMessageListener(web,"HubNative",origins,(view,message,origin,main,proxy)->{if(main&&trusted(origin)){String data=message.getData();if(data!=null)handle(data,proxy);}});String js;try(InputStream in=getAssets().open("hid.js")){ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);js=out.toString("UTF-8");}bridgeSource=js;startupScript=WebViewCompat.addDocumentStartJavaScript(web,js+viewportScript(),origins);web.loadUrl(ORIGIN+"/");}catch(Exception e){log("Ошибка инициализации: "+e.getMessage());}
     }
     void scan(){List<UsbDevice> list=candidates();if(list.isEmpty()){log("FreeDSP Mini 35D8:98D4 не найден");return;}for(UsbDevice d:list){log(String.format(Locale.ROOT,"USB %04X:%04X, permission=%s, interfaces=%d",d.getVendorId(),d.getProductId(),usb.hasPermission(d),d.getInterfaceCount()));for(int i=0;i<d.getInterfaceCount();i++){UsbInterface f=d.getInterface(i);log("IF "+f.getId()+" alt="+f.getAlternateSetting()+" class="+f.getInterfaceClass()+" endpoints="+f.getEndpointCount());for(int k=0;k<f.getEndpointCount();k++){UsbEndpoint ep=f.getEndpoint(k);log(String.format(Locale.ROOT,"EP %02X type=%d max=%d",ep.getAddress(),ep.getType(),ep.getMaxPacketSize()));}}}}
     void showLog(){final String text=journal.toString();ScrollView sv=new ScrollView(this);TextView t=new TextView(this);t.setTextIsSelectable(true);t.setText(text);t.setPadding(16,12,16,12);sv.addView(t);new AlertDialog.Builder(this).setTitle("Диагностика").setView(sv).setPositiveButton("Закрыть",null).setNeutralButton("Копировать",(d,w)->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Hub log",text))).show();}
