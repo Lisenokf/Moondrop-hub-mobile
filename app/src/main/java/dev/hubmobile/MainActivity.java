@@ -24,7 +24,8 @@ public class MainActivity extends Activity {
     UsbManager usb; WebView web; TextView status; Switch writeSwitch;
     volatile boolean allowWrites=false, destroyed=false;
     boolean desktop=false; String mobileUa;
-    FitViewport viewport; boolean fullscreen=false; ScriptHandler startupScript; String bridgeSource;
+    FitViewport viewport; boolean fullscreen=false; ScriptHandler startupScript; String bridgeSource, viewportSource;
+    int lastViewportW=-1,lastViewportH=-1; boolean viewportReady=false;
     int viewportMode=1;
     static final int[][] VIEWPORTS={{0,0},{1280,800},{1440,900},{1920,1080}};
     static final String[] VIEWPORT_NAMES={"Обычный (как v0.1)","1280 × 800 — крупнее","1440 × 900 — стандарт","1920 × 1080 — больше элементов"};
@@ -37,39 +38,56 @@ public class MainActivity extends Activity {
         WebSettings settings=web.getSettings();
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
-        settings.setSupportZoom(false);
-        settings.setBuiltInZoomControls(false);
+        settings.setSupportZoom(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
         settings.setTextZoom(100);
+        // Only on a NEW WebView. Reload alone can retain the old page scale.
         web.setInitialScale(0);
-        if(startupScript!=null&&bridgeSource!=null){
-            startupScript.remove();
-            startupScript=WebViewCompat.addDocumentStartJavaScript(web,bridgeSource+viewportScript(),Collections.singleton(ORIGIN));
-            if(web.getUrl()!=null)web.reload();
-        }
     }
-    String viewportScript(){
+    String viewportScript(int pxW,int pxH){
         if(viewportMode==0)return "";
-        int width=VIEWPORTS[viewportMode][0],height=VIEWPORTS[viewportMode][1];
-        return "\n;(()=>{if(window!==window.top)return;const w="+width+",h="+height+";"+
-            "function fit(){if(!document.head)return false;let m=document.querySelector('meta[name=viewport]');"+
-            "if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}"+
-            "const v='width='+w;if(m.content!==v)m.content=v;return true;}"+
-            "if(!fit()){const mo=new MutationObserver(()=>{if(fit())mo.disconnect()});"+
-            "mo.observe(document,{subtree:true,childList:true});}"+
-            "document.addEventListener('DOMContentLoaded',fit,{once:true});"+
-            "window.addEventListener('load',fit,{once:true});"+
-            "for(const [k,v] of [['width',w],['availWidth',w],['height',h],['availHeight',h]])"+
-            "{try{Object.defineProperty(screen,k,{configurable:true,get(){return v;}})}catch(e){}}"+
-            "})();";
+        double density=getResources().getDisplayMetrics().density;
+        double dw=pxW/density,dh=pxH/density;
+        // Fit BOTH dimensions. If the screen is wider than the target,
+        // enlarge the CSS viewport rather than cutting off its lower half.
+        double scale=Math.min(1.0,Math.min(dw/VIEWPORTS[viewportMode][0],dh/VIEWPORTS[viewportMode][1]));
+        scale=Math.max(0.1,scale);
+        int width=(int)Math.ceil(dw/scale),height=(int)Math.ceil(dh/scale);
+        return "\n;("+viewportSource+")("+width+","+height+","+String.format(Locale.ROOT,"%.6f",scale)+");";
+    }
+    void syncViewport(){
+        if(destroyed||bridgeSource==null||viewportSource==null)return;
+        int w=web.getWidth(),h=web.getHeight();if(w<=0||h<=0)return;
+        if(viewportReady&&w==lastViewportW&&h==lastViewportH)return;
+        lastViewportW=w;lastViewportH=h;
+        String js=viewportScript(w,h);
+        if(startupScript!=null)startupScript.remove();
+        startupScript=WebViewCompat.addDocumentStartJavaScript(web,bridgeSource+js,Collections.singleton(ORIGIN));
+        if(!viewportReady){viewportReady=true;web.loadUrl(ORIGIN+"/");}
+        else if(!js.isEmpty()&&trusted(Uri.parse(web.getUrl()==null?"":web.getUrl())))web.evaluateJavascript(js,null);
+    }
+    void restartViewport(int mode){
+        // A new Activity creates a fresh WebView without inherited page zoom.
+        // The existing onDestroy closes the HID session; write access is revoked first.
+        viewportMode=mode;getPreferences(MODE_PRIVATE).edit().putInt("viewportMode",mode).apply();
+        allowWrites=false;writeSwitch.setChecked(false);recreate();
     }
     void showScreenMenu(){
-        String[] options={VIEWPORT_NAMES[0],VIEWPORT_NAMES[1],VIEWPORT_NAMES[2],VIEWPORT_NAMES[3],fullscreen?"Выйти из полноэкранного режима":"Полноэкранный режим","Показать размеры страницы"};
-        new AlertDialog.Builder(this).setTitle("Экран").setItems(options,(dialog,index)->{
-            if(index<4){viewportMode=index;getPreferences(MODE_PRIVATE).edit().putInt("viewportMode",index).apply();configureViewport();log("Экран: "+VIEWPORT_NAMES[index]);}
+        String[] options={VIEWPORT_NAMES[0],VIEWPORT_NAMES[1],VIEWPORT_NAMES[2],VIEWPORT_NAMES[3],fullscreen?"Выйти из полноэкранного режима":"Полноэкранный режим","Уменьшить −","Увеличить +","Вписать заново (перезапуск)","Показать размеры страницы"};
+        new AlertDialog.Builder(this).setTitle("Экран · "+VIEWPORT_NAMES[viewportMode]).setItems(options,(dialog,index)->{
+            if(index<4||index==7){int mode=index<4?index:viewportMode;
+                if(session!=null||allowWrites)new AlertDialog.Builder(this).setTitle("Перезапустить страницу?").setMessage("Сохрани изменения PEQ. USB будет переподключён, разрешение записи сброшено.").setPositiveButton("Продолжить",(d,w)->restartViewport(mode)).setNegativeButton("Отмена",null).show();
+                else restartViewport(mode);
+            }
             else if(index==4){fullscreen=!fullscreen;applyFullscreen();}
-            else if(trusted(Uri.parse(web.getUrl()==null?"":web.getUrl()))){web.evaluateJavascript("JSON.stringify({inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,document:[document.documentElement.clientWidth,document.documentElement.clientHeight]})",value->{log("Viewport "+value);new AlertDialog.Builder(this).setTitle("Размеры страницы").setMessage(value).setPositiveButton("OK",null).show();});}
+            else if(index==5||index==6){web.zoomBy(index==5?0.8f:1.25f);}
+            else if(trusted(Uri.parse(web.getUrl()==null?"":web.getUrl()))){web.evaluateJavascript("JSON.stringify({inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,document:[document.documentElement.clientWidth,document.documentElement.clientHeight],visual:window.visualViewport?{width:visualViewport.width,height:visualViewport.height,scale:visualViewport.scale}:null,meta:Array.from(document.querySelectorAll('meta[name=viewport]'),m=>m.content)})",value->{String info="WebView px: "+web.getWidth()+" × "+web.getHeight()+"\n"+value;log("Viewport "+info);new AlertDialog.Builder(this).setTitle("Размеры страницы").setMessage(info).setPositiveButton("OK",null).setNeutralButton("Копировать",(d,w)->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Viewport",info))).show();});}
         }).setNegativeButton("Закрыть",null).show();
     }
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("desktopMode",desktop);out.putBoolean("fullscreenMode",fullscreen);}
+    String desktopUa(){java.util.regex.Matcher m=java.util.regex.Pattern.compile("Chrome/([0-9.]+)").matcher(mobileUa);String ver=m.find()?m.group(1):"120.0.0.0";return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/"+ver+" Safari/537.36";}
+    String assetText(String name)throws IOException{try(InputStream in=getAssets().open(name)){ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);return out.toString("UTF-8");}}
     void applyFullscreen(){
         View decor=getWindow().getDecorView();
         if(Build.VERSION.SDK_INT>=30){WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(fullscreen){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else c.show(WindowInsets.Type.systemBars());}}
@@ -99,6 +117,7 @@ public class MainActivity extends Activity {
         else if(UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)&&supported(d))log("FreeDSP Mini обнаружен. Нажми Start connecting.");
     }};
     @Override public void onCreate(Bundle b){super.onCreate(b);usb=(UsbManager)getSystemService(USB_SERVICE);
+        if(b!=null){desktop=b.getBoolean("desktopMode");fullscreen=b.getBoolean("fullscreenMode");}
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff17212a);
         LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);Button screen=new Button(this);screen.setText("Экран");screen.setOnClickListener(v->showScreenMenu());bar.addView(screen);Button scan=new Button(this);scan.setText("USB");scan.setOnClickListener(v->scan());bar.addView(scan);Button logs=new Button(this);logs.setText("Лог");logs.setOnClickListener(v->showLog());bar.addView(logs);Button reload=new Button(this);reload.setText("↻");reload.setOnClickListener(v->web.reload());bar.addView(reload);Button mode=new Button(this);mode.setText("ПК");mode.setOnClickListener(v->{desktop=!desktop;String ua=mobileUa;if(desktop){java.util.regex.Matcher m=java.util.regex.Pattern.compile("Chrome/([0-9.]+)").matcher(mobileUa);String ver=m.find()?m.group(1):"120.0.0.0";ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/"+ver+" Safari/537.36";}web.getSettings().setUserAgentString(ua);web.reload();});bar.addView(mode);
         writeSwitch=new Switch(this);writeSwitch.setText("Запись");bar.addView(writeSwitch);writeSwitch.setOnCheckedChangeListener((button,checked)->{if(!checked){allowWrites=false;return;}new AlertDialog.Builder(this).setTitle("Разрешить изменение DSP?").setMessage("Сохрани текущий пресет, отключи наушники от ушей или выключи усилитель. Разрешаются только известные команды PEQ и Gain. Экспериментальная версия, аппаратная проверка не выполнена.").setPositiveButton("Разрешить",(d,w)->{allowWrites=true;log("Запись разрешена до отключения или перезагрузки страницы");}).setNegativeButton("Отмена",(d,w)->writeSwitch.setChecked(false)).setOnCancelListener(d->writeSwitch.setChecked(false)).show();});
@@ -108,11 +127,11 @@ public class MainActivity extends Activity {
         viewportMode=Math.max(0,Math.min(VIEWPORTS.length-1,getPreferences(MODE_PRIVATE).getInt("viewportMode",1)));
         web=new WebView(this);viewport=new FitViewport();viewport.addView(web,new FrameLayout.LayoutParams(-1,-1));root.addView(viewport,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         IntentFilter filter=new IntentFilter(PERM);filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,filter);
-        WebSettings s=web.getSettings();mobileUa=s.getUserAgentString();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportZoom(true);s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);configureViewport();
+        WebSettings s=web.getSettings();mobileUa=s.getUserAgentString();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportZoom(true);s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);configureViewport();if(desktop)s.setUserAgentString(desktopUa());if(fullscreen)applyFullscreen();
         web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){if(!r.isForMainFrame())return false;if(trusted(r.getUrl()))return false;log("Внешняя навигация заблокирована: "+r.getUrl().getHost());return true;}@Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap f){allowWrites=false;writeSwitch.setChecked(false);eventProxy=null;if(permission!=null){ok(permission,new JSONArray());permission=null;}io.execute(()->closeSession());if(!trusted(Uri.parse(url)))w.stopLoading();}@Override public void onPageFinished(WebView w,String url){}@Override public void onReceivedError(WebView w,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())log("Ошибка сайта: "+e.getDescription());}});
         web.setWebChromeClient(new WebChromeClient(){@Override public boolean onConsoleMessage(ConsoleMessage m){log("JS: "+m.message());return true;}@Override public boolean onShowFileChooser(WebView w,ValueCallback<Uri[]> cb,FileChooserParams params){if(!trusted(Uri.parse(w.getUrl()==null?"":w.getUrl())))return false;if(fileCallback!=null)fileCallback.onReceiveValue(null);fileCallback=cb;Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);try{startActivityForResult(pick,PICK);return true;}catch(Exception e){fileCallback=null;cb.onReceiveValue(null);return true;}}});
         if(!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)||!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)){log("Обнови Android System WebView: мост не поддерживается");return;}
-        try{Set<String> origins=Collections.singleton(ORIGIN);WebViewCompat.addWebMessageListener(web,"HubNative",origins,(view,message,origin,main,proxy)->{if(main&&trusted(origin)){String data=message.getData();if(data!=null)handle(data,proxy);}});String js;try(InputStream in=getAssets().open("hid.js")){ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);js=out.toString("UTF-8");}bridgeSource=js;startupScript=WebViewCompat.addDocumentStartJavaScript(web,js+viewportScript(),origins);web.loadUrl(ORIGIN+"/");}catch(Exception e){log("Ошибка инициализации: "+e.getMessage());}
+        try{Set<String> origins=Collections.singleton(ORIGIN);WebViewCompat.addWebMessageListener(web,"HubNative",origins,(view,message,origin,main,proxy)->{if(main&&trusted(origin)){String data=message.getData();if(data!=null)handle(data,proxy);}});bridgeSource=assetText("hid.js");viewportSource=assetText("viewport.js");web.addOnLayoutChangeListener((v,l,t,r,bottom,ol,ot,orr,ob)->{if(r-l!=orr-ol||bottom-t!=ob-ot)web.post(()->syncViewport());});web.post(()->syncViewport());}catch(Exception e){log("Ошибка инициализации: "+e.getMessage());}
     }
     void scan(){List<UsbDevice> list=candidates();if(list.isEmpty()){log("FreeDSP Mini 35D8:98D4 не найден");return;}for(UsbDevice d:list){log(String.format(Locale.ROOT,"USB %04X:%04X, permission=%s, interfaces=%d",d.getVendorId(),d.getProductId(),usb.hasPermission(d),d.getInterfaceCount()));for(int i=0;i<d.getInterfaceCount();i++){UsbInterface f=d.getInterface(i);log("IF "+f.getId()+" alt="+f.getAlternateSetting()+" class="+f.getInterfaceClass()+" endpoints="+f.getEndpointCount());for(int k=0;k<f.getEndpointCount();k++){UsbEndpoint ep=f.getEndpoint(k);log(String.format(Locale.ROOT,"EP %02X type=%d max=%d",ep.getAddress(),ep.getType(),ep.getMaxPacketSize()));}}}}
     void showLog(){final String text=journal.toString();ScrollView sv=new ScrollView(this);TextView t=new TextView(this);t.setTextIsSelectable(true);t.setText(text);t.setPadding(16,12,16,12);sv.addView(t);new AlertDialog.Builder(this).setTitle("Диагностика").setView(sv).setPositiveButton("Закрыть",null).setNeutralButton("Копировать",(d,w)->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Hub log",text))).show();}

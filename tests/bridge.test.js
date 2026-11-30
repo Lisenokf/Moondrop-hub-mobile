@@ -1,3 +1,4 @@
+require('./viewport.test.js');
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const messages=[]; const replies=[];
 const info={key:'/dev/bus/usb/001/002',vendorId:0x35d8,productId:0x98d4,productName:'FreeDSP Mini',collections:[{usagePage:0xff00,usage:1}]};
