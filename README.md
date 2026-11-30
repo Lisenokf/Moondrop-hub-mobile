@@ -1,3 +1,7 @@
+# Hub Mobile — 0.7.0-alpha Native
+
+Native Kotlin/Jetpack Compose offline editor. Eight mixer faders, log-frequency response, precise edit dialogs, automatic USB scan/read, one Android permission request, theme/system dynamic colors/custom accent. Offline reads only; no hardware write or firmware commands. Legacy online Activity retains v0.6 USB/WebHID and writes; it is opened from Settings, not used for the native editor. Native reads use a short-lived exclusive HID session; no audio interface is claimed. Preset/FR/AutoEQ feature parity is not complete. Native hardware compatibility and compact layout require device testing.
+
 # Hub Mobile — 0.6.0-alpha
 
 ## Offline editor 0.6
