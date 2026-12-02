@@ -1,3 +1,7 @@
+# Hub Mobile — 0.8.0-alpha Native
+
+Refined native UI: summed-response markers without numbering, consistent drag mapping including shelf half-gain, shared provisional Hub gain range -18 to +12 dB (Mini independent registry reports ±12; lower bound not hardware verified), vector icons, small editable preamp in graph header, full-screen USB search, automatic reread on return from Online, reset confirmation and theme-matched system bars. Mini menu offers OFF/LSQ/PK/HSQ, preserves decoded LP/HP if present. Read-only native transport unchanged; FR/AutoEQ not implemented. Existing decoded values are not clipped until editing. Sources: https://github.com/MiyukiVigil/Hub_Moon and https://github.com/EffectiveEquivalent/FreeDSP-Studio.
+
 # Hub Mobile — 0.7.0-alpha Native
 
 Native Kotlin/Jetpack Compose offline editor. Eight mixer faders, log-frequency response, precise edit dialogs, automatic USB scan/read, one Android permission request, theme/system dynamic colors/custom accent. Offline reads only; no hardware write or firmware commands. Legacy online Activity retains v0.6 USB/WebHID and writes; it is opened from Settings, not used for the native editor. Native reads use a short-lived exclusive HID session; no audio interface is claimed. Preset/FR/AutoEQ feature parity is not complete. Native hardware compatibility and compact layout require device testing.

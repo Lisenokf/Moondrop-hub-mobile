@@ -26,7 +26,7 @@ object NativePeq {
     fun valid(b:Band)=b.type in 0..5&&b.f in 20..20000&&b.g.isFinite()&&b.g in -30.0..18.0&&b.q.isFinite()&&b.q in .05..30.0
     fun slopeLimit(b:Band):Double {val a=10.0.pow(b.g/40);val z=a+1/a;return if(z<=2+1e-12) Double.POSITIVE_INFINITY else z/(z-2)}
     fun usable(b:Band)=valid(b)&&(b.type !in listOf(1,3)||b.q<=slopeLimit(b)+1e-12)
-    fun safe(b:Band):Band {val f=b.f.coerceIn(20,20000);val g=b.g.coerceIn(-30.0,18.0);val v=b.copy(f=f,g=g,q=b.q.coerceIn(.05,30.0));return if(v.type in listOf(1,3)&&v.q>slopeLimit(v))v.copy(q=floor(slopeLimit(v)*100)/100) else v}
+    fun safe(b:Band):Band {val f=b.f.coerceIn(20,20000);val g=b.g.coerceIn(DeviceProfile.MIN_GAIN,DeviceProfile.MAX_GAIN);val v=b.copy(f=f,g=g,q=b.q.coerceIn(.05,30.0));return if(v.type in listOf(1,3)&&v.q>slopeLimit(v))v.copy(q=floor(slopeLimit(v)*100)/100) else v}
     fun coeff(b:Band):DoubleArray {
         require(usable(b));if(b.type==0)return doubleArrayOf(1.0,0.0,0.0,1.0,0.0,0.0)
         val w=2*PI*b.f/96000;val c=cos(w);val a=sin(w)/(2*b.q);val A=10.0.pow(b.g/40)
@@ -44,5 +44,16 @@ object NativePeq {
         return 10*log10(max(1e-30,(nr*nr+ni*ni)/(dr*dr+di*di)))
     }
     fun q30Fits(b:Band):Boolean {if(!usable(b))return false;val c=coeff(b);return listOf(c[0],c[1],c[2],-c[4],-c[5]).all{val n=round(it/c[3]*1073741824);n>=-2147483648.0&&n<=2147483647.0}}
+    fun response(bands:List<Band>,f:Double,exclude:Int=-1):Double =
+        bands.withIndex().filter{it.index!=exclude&&usable(it.value)&&it.value.type!=0}.sumOf{db(coeff(it.value),f)}
+    fun marker(bands:List<Band>,index:Int)=response(bands,bands[index].f.toDouble())
+    // At its center PK contributes g; each shelf contributes g/2.
+    // LP/HP gain is not a parameter of their response.
+    fun dragBand(bands:List<Band>,index:Int,f:Int,targetDb:Double):Band {
+        val b=bands[index];val hz=f.coerceIn(DeviceProfile.MIN_FREQ,DeviceProfile.MAX_FREQ)
+        val wanted=targetDb-response(bands,hz.toDouble(),index)
+        val g=when(b.type){1,3->wanted*2;2->wanted;else->b.g}
+        return safe(b.copy(f=hz,g=round(g*10)/10))
+    }
     fun frequencies(b:List<Band>)=((0..2048).map {20*1000.0.pow(it/2048.0)}+b.filter{usable(it)&&it.type!=0}.map{it.f.toDouble()}).distinct().sorted()
 }
