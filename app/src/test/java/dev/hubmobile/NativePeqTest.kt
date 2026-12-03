@@ -8,4 +8,15 @@ class NativePeqTest {
 
  @Test fun markerAndDrag(){val b=listOf(Band(1,128,2.0,1.0),Band(2,128,3.0,1.0));assertEquals(4.0,NativePeq.marker(b,0),1e-7);assertEquals(4.0,NativePeq.marker(b,1),1e-7);val moved=NativePeq.dragBand(b,0,128,5.0);assertEquals(4.0,moved.g,1e-7);assertEquals(5.0,NativePeq.marker(listOf(moved,b[1]),0),1e-7)}
  @Test fun limits(){assertEquals(12.0,DeviceProfile.gainAt(0.0),1e-9);assertEquals(-18.0,DeviceProfile.gainAt(1.0),1e-9);assertEquals(.4,DeviceProfile.fraction(0.0),1e-9);assertEquals(12.0,NativePeq.safe(Band(2,1000,18.0,1.0)).g,1e-9);assertEquals(-18.0,NativePeq.safe(Band(2,1000,-30.0,1.0)).g,1e-9)}
+
+ @Test fun relativeFader(){
+   assertEquals(2.1,DeviceProfile.relativeGain(2.1,0.0,300.0),1e-9)
+   assertEquals(3.1,DeviceProfile.relativeGain(2.1,-10.0,300.0),1e-9)
+   assertEquals(1.1,DeviceProfile.relativeGain(2.1,10.0,300.0),1e-9)
+   assertEquals(12.0,DeviceProfile.relativeGain(2.1,-300.0,300.0),1e-9)
+   assertEquals(-18.0,DeviceProfile.relativeGain(2.1,300.0,300.0),1e-9)
+ }
+ @Test fun passFilters(){
+   for(type in 4..5){val b=Band(type,1000,0.0,kotlin.math.sqrt(.5));assertTrue(type in DeviceProfile.menuTypes);assertEquals(-3.01029995664,NativePeq.db(NativePeq.coeff(b),1000.0),1e-7)}
+ }
 }

@@ -1,3 +1,7 @@
+# Hub Mobile — 0.9.0-alpha Native
+
+Enumerates supported USB devices without permission; manual selection grants access and reads PEQ. One fresh HID session retry on firmware-response timeout. Relative fader movement by default, optional absolute mode in settings. LP/HP exposed for local editing, gain disabled for pass filters. Slot and DSP calculation rate moved to settings. Native device writes remain disabled. Persistent signing requires repository secrets (SIGNING.md). Lower gain bound remains provisional. Physical-device retry and UI behavior require testing.
+
 # Hub Mobile — 0.8.0-alpha Native
 
 Refined native UI: summed-response markers without numbering, consistent drag mapping including shelf half-gain, shared provisional Hub gain range -18 to +12 dB (Mini independent registry reports ±12; lower bound not hardware verified), vector icons, small editable preamp in graph header, full-screen USB search, automatic reread on return from Online, reset confirmation and theme-matched system bars. Mini menu offers OFF/LSQ/PK/HSQ, preserves decoded LP/HP if present. Read-only native transport unchanged; FR/AutoEQ not implemented. Existing decoded values are not clipped until editing. Sources: https://github.com/MiyukiVigil/Hub_Moon and https://github.com/EffectiveEquivalent/FreeDSP-Studio.

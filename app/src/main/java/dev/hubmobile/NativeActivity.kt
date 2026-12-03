@@ -45,6 +45,8 @@ class NativeActivity:ComponentActivity(){
     private var deviceKey:String?=null
     private var dirty=false
     private var autoConnect by mutableStateOf(true)
+    private var relativeFaders by mutableStateOf(true)
+    private var discovered by mutableStateOf<List<DiscoveredUsb>>(emptyList())
     private var state by mutableStateOf(NativePeq.defaults())
     private var status by mutableStateOf("Поиск устройства…")
     private var details by mutableStateOf("USB • только чтение")
@@ -59,19 +61,29 @@ class NativeActivity:ComponentActivity(){
     private var logText by mutableStateOf("")
     private var revision by mutableIntStateOf(0)
     private fun log(s:String){runOnUiThread{if(!gone){journal.append(s).append('\n');if(journal.length>24000)journal.delete(0,journal.length-24000);logText=journal.toString()}}}
-    private fun target()=usb.deviceList.values.firstOrNull{it.vendorId==DeviceProfile.VID&&it.productId==DeviceProfile.PID}
+    private fun targets()=usb.deviceList.values.filter{it.vendorId==DeviceProfile.VID&&it.productId==DeviceProfile.PID}.sortedBy{it.deviceName}
+    private fun selectedDevice()=targets().firstOrNull{it.deviceName==deviceKey}
+    private fun scan(resetStatus:Boolean=false){
+        if(gone||!foreground)return
+        val list=targets().map{DiscoveredUsb(it.deviceName,"FreeDSP Mini",usb.hasPermission(it))}
+        val changed=list!=discovered;discovered=list
+        if(!busy&&!permissionPending&&(changed||resetStatus)){
+            if(list.isEmpty())status="Подключите USB-устройство"
+            else status=if(connected)"Выберите устройство для повторного чтения" else "Выберите найденное устройство"
+        }
+    }
     private fun edit(v:PeqState){state=v;dirty=true}
     private fun encode(s:PeqState):String=JSONObject().put("pre",s.pre).put("global",s.global).put("bands",JSONArray().apply{s.bands.forEach{put(JSONObject().put("type",it.type).put("f",it.f).put("g",it.g).put("q",it.q))}}).toString()
     private fun decode(raw:String):PeqState {val j=JSONObject(raw);val a=j.getJSONArray("bands");require(a.length()==8);val b=(0..7).map{val o=a.getJSONObject(it);Band(o.getInt("type"),o.getInt("f"),o.getDouble("g"),o.getDouble("q"))};require(b.all{NativePeq.valid(it)});val p=j.getDouble("pre");val g=j.getDouble("global");require(p.isFinite()&&g.isFinite());return PeqState(b,p,g)}
     private fun save(key:String){prefs.edit().putString(key,encode(state)).apply();revision++}
     private fun load(key:String){try{edit(decode(prefs.getString(key,null)?:error("Нет черновика")));status="Черновик загружен"}catch(e:Exception){status=e.message?:"Ошибка черновика"}}
-    private fun scan(request:Boolean=true){
+    private fun connect(key:String){
         if(!foreground||gone||busy||permissionPending)return
-        val d=target();if(d==null){connected=false;deviceKey=null;status="FreeDSP Mini не найден";return}
+        val d=targets().firstOrNull{it.deviceName==key}
+        if(d==null){scan(true);return}
         status="FreeDSP Mini обнаружен";deviceKey=d.deviceName
         if(usb.hasPermission(d)){read(d);return}
         connected=false
-        if(!request){status="Требуется USB-разрешение";return}
         permissionPending=true;connectionDialog=true;status="Ожидание разрешения Android"
         try{val pi=PendingIntent.getBroadcast(this,73,Intent(perm).setPackage(packageName),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE);usb.requestPermission(d,pi)}
         catch(e:Exception){permissionPending=false;status=e.message?:"Ошибка разрешения"}
@@ -81,30 +93,42 @@ class NativeActivity:ComponentActivity(){
         if(dirty)save("recovery")
         val token=++generation;busy=true;connected=false;status="Считывание PEQ…";deviceKey=d.deviceName
         worker.execute{
-            try{val result=NativeUsb(usb,d,::log).use{it.readAll{p->runOnUiThread{if(!gone&&token==generation)status=p}}}
+            try{
+                fun attempt():ReadResult=NativeUsb(usb,d,::log).use{session->Thread.sleep(150);session.readAll{p->runOnUiThread{if(!gone&&token==generation)status=p}}}
+                val result=try{attempt()}catch(e:NativeUsb.ReadTimeout){
+                    if(e.sub!=12||!usb.deviceList.containsKey(d.deviceName)||!usb.hasPermission(d))throw e
+                    log("Firmware timeout: reopening HID once")
+                    runOnUiThread{if(!gone&&token==generation)status="Повтор чтения прошивки…"}
+                    Thread.sleep(350)
+                    attempt()
+                }
                 runOnUiThread{if(!gone&&token==generation){busy=false;if(usb.deviceList.containsKey(d.deviceName)&&usb.hasPermission(d)){state=result.state;dirty=false;connected=true;details="FW "+result.firmware+" · слот "+result.slot;status="Считано 8 фильтров";connectionDialog=false}else status="ЦАП отключён"}}
             }catch(e:Exception){log("Read: "+e);runOnUiThread{if(!gone&&token==generation){busy=false;connected=false;status=e.message?:"Ошибка чтения"}}}
         }
     }
     private val receiver=object:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){
         when(i.action){
-            perm->{if(!permissionPending)return;permissionPending=false;val d=target();if(d!=null&&usb.hasPermission(d)&&d.deviceName==deviceKey){if(foreground)read(d)else resumePermission=true}else status="USB-доступ не предоставлен"}
-            UsbManager.ACTION_USB_DEVICE_ATTACHED->{if(autoConnect&&foreground&&!busy&&target()!=null){connectionDialog=true;scan()}}
-            UsbManager.ACTION_USB_DEVICE_DETACHED->{if(deviceKey!=null&&!usb.deviceList.containsKey(deviceKey)){generation++;busy=false;permissionPending=false;connected=false;deviceKey=null;status="ЦАП отключён";details="USB • только чтение"}}
+            perm->{if(!permissionPending)return;permissionPending=false;val d=selectedDevice();if(d!=null&&usb.hasPermission(d)){if(foreground)read(d)else resumePermission=true}else status="USB-доступ не предоставлен"}
+            UsbManager.ACTION_USB_DEVICE_ATTACHED->{if(foreground){if(autoConnect&&!connected)connectionDialog=true;scan()}}
+            UsbManager.ACTION_USB_DEVICE_DETACHED->{if(deviceKey!=null&&!usb.deviceList.containsKey(deviceKey)){generation++;busy=false;permissionPending=false;connected=false;deviceKey=null;status="ЦАП отключён";details="USB • только чтение";if(autoConnect&&foreground)connectionDialog=true};scan()}
         }
     }}
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
-        theme=prefs.getString("theme","system")!!;accentMode=prefs.getString("accentMode","system")!!;accentHex=prefs.getString("accentHex","#80CBB2")!!;multi=prefs.getBoolean("multi",false);autoConnect=prefs.getBoolean("autoConnect",true)
+        theme=prefs.getString("theme","system")!!;accentMode=prefs.getString("accentMode","system")!!;accentHex=prefs.getString("accentHex","#80CBB2")!!;multi=prefs.getBoolean("multi",false);autoConnect=prefs.getBoolean("autoConnect",true);relativeFaders=prefs.getBoolean("relativeFaders",true)
         val filter=IntentFilter(perm).apply{addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)}
         if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED)else registerReceiver(receiver,filter)
         setContent{ThemeContent()}
-        if(autoConnect)window.decorView.post{scan()}else{connectionDialog=false;status="Автоподключение выключено"}
+        if(autoConnect)window.decorView.post{scan(true)}else{connectionDialog=false;status="Автопоиск выключен"}
     }
-    override fun onResume(){super.onResume();foreground=true;if(returnOnline||resumePermission){returnOnline=false;resumePermission=false;connectionDialog=true;window.decorView.postDelayed({if(!gone&&foreground)scan()},350)}}
+    override fun onResume(){super.onResume();foreground=true
+        if(returnOnline||resumePermission){returnOnline=false;resumePermission=false;connectionDialog=true;window.decorView.postDelayed({
+            if(!gone&&foreground){val d=selectedDevice();if(d!=null&&usb.hasPermission(d))read(d)else scan(true)}
+        },350)}else if(connectionDialog)scan()
+    }
     override fun onStop(){foreground=false;super.onStop()}
     override fun onDestroy(){gone=true;generation++;try{unregisterReceiver(receiver)}catch(_:Exception){};worker.shutdown();super.onDestroy()}
     private fun openOnline(){if(busy||permissionPending)return;connected=false;returnOnline=true;status="Онлайн-режим";startActivity(Intent(this,MainActivity::class.java))}
-    private fun updateAppearance(){prefs.edit().putString("theme",theme).putString("accentMode",accentMode).putString("accentHex",accentHex).putBoolean("multi",multi).putBoolean("autoConnect",autoConnect).apply()}
+    private fun updateAppearance(){prefs.edit().putString("theme",theme).putString("accentMode",accentMode).putString("accentHex",accentHex).putBoolean("multi",multi).putBoolean("autoConnect",autoConnect).putBoolean("relativeFaders",relativeFaders).apply()}
     @Composable private fun ThemeContent(){
         val ctx=LocalContext.current;val dark=when(theme){"light"->false;"dark","amoled"->true;else->isSystemInDarkTheme()}
         val dynamic=accentMode=="system"&&Build.VERSION.SDK_INT>=31
@@ -127,26 +151,26 @@ class NativeActivity:ComponentActivity(){
         var logDialog by remember{mutableStateOf(false)}
         val labels=listOf("DSP","АЧХ","Пресеты","Настройки")
         if(connectionDialog){
-            // Broadcast attach is primary. Poll only while absent; never loop permission prompts.
-            LaunchedEffect(Unit){while(true){kotlinx.coroutines.delay(750);if(target()!=null&&deviceKey==null&&!busy&&!permissionPending&&foreground&&autoConnect)scan()}}
-            DeviceSearchScreen(status,details,busy||permissionPending,connected,{scan()},{connectionDialog=false})
+            // Enumerate only; access is requested exclusively by a selected row.
+            LaunchedEffect(Unit){scan(true);while(true){kotlinx.coroutines.delay(500);scan()}}
+            DeviceSearchScreen(status,discovered,busy||permissionPending,deviceKey,{scan(true)},{connect(it)},{connectionDialog=false})
             return
         }
         Column(Modifier.fillMaxSize().systemBarsPadding()){
-            Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("FreeDSP Mini",style=MaterialTheme.typography.titleLarge);Text(if(connected)details else status,style=MaterialTheme.typography.labelSmall,maxLines=1)};TextButton(onClick={connectionDialog=true}){Text(if(connected)"USB ✓" else "USB",maxLines=1)}}
+            Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("FreeDSP Mini",style=MaterialTheme.typography.titleLarge);Text(if(connected)if(tab==0)"Подключено" else details else status,style=MaterialTheme.typography.labelSmall,maxLines=1)};TextButton(onClick={connectionDialog=true;scan(true)}){Text(if(connected)"USB ✓" else "USB",maxLines=1)}}
             Box(Modifier.weight(1f).fillMaxWidth()){
                 when(tab){
-                    0->Dsp(state,selected,{selected=it},{edit(it)},multi)
+                    0->Dsp(state,selected,{selected=it},{edit(it)},multi,relativeFaders)
                     1->Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text("FR Lines",style=MaterialTheme.typography.titleLarge);Text("В этой сборке доступен расчёт цифровой коррекции. Импорт измерений, Target, Normalize и AutoEQ ещё не реализованы.");Graph(state,selected,false,12f,multi,Modifier.fillMaxWidth().weight(1f),{_,_->},{})}
                     2->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){Text("Локальные пресеты",style=MaterialTheme.typography.titleLarge);Text("Черновики сохраняются только в приложении.");Button({save("draft");status="Черновик сохранён";dirty=false}){Text("Сохранить черновик")};OutlinedButton({load("draft")}){Text("Загрузить черновик")};OutlinedButton({load("recovery")}){Text("Восстановить до чтения")};Text(status);Text("Импорт и экспорт появятся в следующей версии.")}
                     else->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                        Text("Устройство",style=MaterialTheme.typography.titleMedium);Text(details);Text(status);OutlinedButton({connectionDialog=true;scan()},enabled=!busy&&!permissionPending){Text("Поиск и чтение USB")};Row(verticalAlignment=Alignment.CenterVertically){Text("Автоподключение",Modifier.weight(1f));Switch(autoConnect,{autoConnect=it;updateAppearance()})};OutlinedButton({logDialog=true}){Text("USB-журнал / диагностика")};Button({openOnline()},enabled=!busy&&!permissionPending){Text("Открыть Moondrop Hub Online")};HorizontalDivider();Text("Оформление",style=MaterialTheme.typography.titleMedium)
+                        Text("Устройство",style=MaterialTheme.typography.titleMedium);Text(details);Text(status);Text("Расчёт PEQ: 96 кГц (модель DSP, не частота аудиопотока)",style=MaterialTheme.typography.labelSmall);OutlinedButton({connectionDialog=true;scan(true)},enabled=!busy&&!permissionPending){Text("Поиск устройств")};Row(verticalAlignment=Alignment.CenterVertically){Text("Автопоиск устройств",Modifier.weight(1f));Switch(autoConnect,{autoConnect=it;updateAppearance()})};OutlinedButton({logDialog=true}){Text("USB-журнал / диагностика")};Button({openOnline()},enabled=!busy&&!permissionPending){Text("Открыть Moondrop Hub Online")};HorizontalDivider();Text("Управление",style=MaterialTheme.typography.titleMedium);Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Относительное движение ползунков");Text("Выкл. — переход к позиции пальца",style=MaterialTheme.typography.labelSmall)};Switch(relativeFaders,{relativeFaders=it;updateAppearance()})};HorizontalDivider();Text("Оформление",style=MaterialTheme.typography.titleMedium)
                         Choice("Тема",theme,listOf("system" to "Системная","light" to "Светлая","dark" to "Тёмная","amoled" to "AMOLED")){theme=it;updateAppearance()}
                         Choice("Акцент",accentMode,listOf("system" to "Material You","default" to "Стандартный","custom" to "Свой цвет")){accentMode=it;updateAppearance()}
                         if(accentMode=="system"&&Build.VERSION.SDK_INT<31)Text("Android ниже 12: стандартная палитра")
                         if(accentMode=="custom"){Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){listOf("#80CBB2","#729DF5","#BA9BEF","#EE95AC","#EFAA72","#D9CE7A").forEach{hex->Box(Modifier.size(35.dp).clip(RoundedCornerShape(18.dp)).background(Color(android.graphics.Color.parseColor(hex))).clickable{accentHex=hex;updateAppearance()}.semantics{contentDescription=hex})}};var value by remember(accentHex){mutableStateOf(accentHex)};OutlinedTextField(value,{value=it},label={Text("HEX")},singleLine=true);TextButton({if(Regex("#[0-9a-fA-F]{6}").matches(value)){accentHex=value;updateAppearance()}}){Text("Применить цвет")}}
                         Row(verticalAlignment=Alignment.CenterVertically){Text("Разные цвета полос",Modifier.weight(1f));Switch(multi,{multi=it;updateAppearance()})}
-                        Text("Hub Mobile 0.8 Native · офлайн-чтение",style=MaterialTheme.typography.labelSmall)
+                        Text("Hub Mobile 0.9 Native · офлайн-чтение",style=MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -160,17 +184,17 @@ class NativeActivity:ComponentActivity(){
 internal val palette=listOf(0xfff1bb73,0xff78c8f2,0xffbe9af3,0xff83dfbe,0xfff192aa,0xff9bc67e,0xffe7d471,0xff91a3f6).map{Color(it)}
 internal fun fmt(v:Double,n:Int=1)=String.format(Locale.US,"%."+n+"f",v)
 internal fun freq(f:Int)=if(f>=1000)fmt(f/1000.0,if(f%1000==0)0 else 1)+"k" else f.toString()
-@Composable private fun Dsp(s:PeqState,selected:Int,select:(Int)->Unit,change:(PeqState)->Unit,multi:Boolean){
+@Composable private fun Dsp(s:PeqState,selected:Int,select:(Int)->Unit,change:(PeqState)->Unit,multi:Boolean,relativeFaders:Boolean){
     var showPre by remember{mutableStateOf(false)};var scale by remember{mutableStateOf(12f)};var editField by remember{mutableStateOf("")};var typeMenu by remember{mutableStateOf(false)};var resetConfirm by remember{mutableStateOf(false)}
     val band=s.bands[selected]
     fun update(i:Int,b:Band){change(s.copy(bands=s.bands.mapIndexed{j,v->if(i==j)NativePeq.safe(b)else v}))}
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal=10.dp)){
         val wide=maxWidth>maxHeight&&maxWidth>500.dp
         val compact=maxHeight<390.dp&&!wide
-        val graphPart:@Composable (Modifier)->Unit={mod->Column(mod){Row(verticalAlignment=Alignment.CenterVertically){Text("PEQ · 96 кГц",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium);TextButton({editField="pre"},contentPadding=PaddingValues(3.dp)){Text("Preamp "+fmt(s.pre,0)+" dB",fontSize=11.sp)};TextButton({showPre=!showPre},contentPadding=PaddingValues(3.dp)){Text(if(showPre)"✓" else "∿",fontSize=12.sp)};TextButton({scale=when(scale){6f->12f;12f->24f;24f->48f;else->6f}},contentPadding=PaddingValues(3.dp)){Text("±"+scale.toInt()+" dB",fontSize=12.sp)}};Graph(s,selected,showPre,scale,multi,Modifier.weight(1f).fillMaxWidth(),{i,b->update(i,b)},select)}}
+        val graphPart:@Composable (Modifier)->Unit={mod->Column(mod){Row(verticalAlignment=Alignment.CenterVertically){Text("PEQ",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium);TextButton({editField="pre"},contentPadding=PaddingValues(3.dp)){Text("Preamp "+fmt(s.pre,0)+" dB",fontSize=11.sp)};TextButton({showPre=!showPre},contentPadding=PaddingValues(3.dp)){Text(if(showPre)"✓" else "∿",fontSize=12.sp)};TextButton({scale=when(scale){6f->12f;12f->24f;24f->48f;else->6f}},contentPadding=PaddingValues(3.dp)){Text("±"+scale.toInt()+" dB",fontSize=12.sp)}};Graph(s,selected,showPre,scale,multi,Modifier.weight(1f).fillMaxWidth(),{i,b->update(i,b)},select)}}
         val mixPart:@Composable (Modifier)->Unit={mod->Column(mod,verticalArrangement=Arrangement.spacedBy(4.dp)){
-            Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(3.dp)){s.bands.forEachIndexed{i,b->Fader(b,i,selected==i,if(multi)palette[i]else MaterialTheme.colorScheme.primary,Modifier.weight(1f).fillMaxHeight(),{select(i)},{g->select(i);update(i,b.copy(type=if(b.type==0)2 else b.type,g=g))})}}
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){Box(Modifier.weight(1f)){OutlinedButton({typeMenu=true},Modifier.fillMaxWidth(),contentPadding=PaddingValues(3.dp)){FilterGlyph(band.type,MaterialTheme.colorScheme.primary,Modifier.size(28.dp,20.dp))};DropdownMenu(typeMenu,{typeMenu=false}){(DeviceProfile.menuTypes+listOf(band.type)).distinct().forEach{i->DropdownMenuItem(text={Text(listOf("Выключен","Нижняя полка","Пиковый","Верхняя полка","Low Pass","High Pass")[i])},leadingIcon={FilterGlyph(i,MaterialTheme.colorScheme.onSurface,Modifier.size(30.dp,20.dp))},onClick={typeMenu=false;update(selected,band.copy(type=i))})}}};Param("Freq",band.f.toString()+" Hz",Modifier.weight(1.3f)){editField="f"};Param("Gain",fmt(band.g)+" dB",Modifier.weight(1f)){editField="g"};Param("Q",fmt(band.q,2),Modifier.weight(1f)){editField="q"}}
+            Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(3.dp)){s.bands.forEachIndexed{i,b->Fader(b,i,selected==i,if(multi)palette[i]else MaterialTheme.colorScheme.primary,Modifier.weight(1f).fillMaxHeight(),relativeFaders,{select(i)},{g->select(i);update(i,b.copy(type=if(b.type==0)2 else b.type,g=g))})}}
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){Box(Modifier.weight(1f)){OutlinedButton({typeMenu=true},Modifier.fillMaxWidth(),contentPadding=PaddingValues(3.dp)){FilterGlyph(band.type,MaterialTheme.colorScheme.primary,Modifier.size(28.dp,20.dp))};DropdownMenu(typeMenu,{typeMenu=false}){(DeviceProfile.menuTypes+listOf(band.type)).distinct().forEach{i->DropdownMenuItem(text={Text(listOf("Выключен","Нижняя полка","Пиковый","Верхняя полка","Low Pass","High Pass")[i])},leadingIcon={FilterGlyph(i,MaterialTheme.colorScheme.onSurface,Modifier.size(30.dp,20.dp))},onClick={typeMenu=false;update(selected,band.copy(type=i))})}}};Param("Freq",band.f.toString()+" Hz",Modifier.weight(1.3f)){editField="f"};Param("Gain",if(band.type in 4..5)"—" else fmt(band.g)+" dB",Modifier.weight(1f),enabled=band.type !in 4..5){editField="g"};Param("Q",fmt(band.q,2),Modifier.weight(1f)){editField="q"}}
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){Param("Global",fmt(s.global)+" dB",Modifier.weight(1f)){editField="global"};TextButton({resetConfirm=true},Modifier.weight(1f),contentPadding=PaddingValues(3.dp)){Text("Сброс",fontSize=12.sp)}}
             val bad=s.bands.indices.filter{!NativePeq.q30Fits(s.bands[it])}
             Text(if(bad.isEmpty())"Локальный редактор · запись отключена" else "Проверь Q2.30: "+bad.joinToString{(it+1).toString()},style=MaterialTheme.typography.labelSmall,color=if(bad.isEmpty())MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,maxLines=1)
@@ -185,12 +209,21 @@ internal fun freq(f:Int)=if(f>=1000)fmt(f/1000.0,if(f%1000==0)0 else 1)+"k" else
         AlertDialog(onDismissRequest={editField=""},title={Text(when(key){"f"->"Частота, Гц";"g"->"Gain, дБ";"q"->"Q / крутизна";"pre"->"Preamp, дБ";else->"Global Gain, дБ"})},text={Column{OutlinedTextField(raw,{raw=it},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=if(key=="f")KeyboardType.Number else KeyboardType.Decimal),isError=!valid);val v=(num?:range.start).coerceIn(range.start,range.endInclusive);val logarithmic=key=="f"||key=="q";val t=if(logarithmic)ln(v/range.start)/ln(range.endInclusive/range.start)else (v-range.start)/(range.endInclusive-range.start);Slider(t.toFloat().coerceIn(0f,1f),{a->val n=if(logarithmic)range.start*(range.endInclusive/range.start).pow(a.toDouble()) else range.start+(range.endInclusive-range.start)*a;raw=fmt(n,if(key=="f"||key=="pre")0 else 2)});Text("Диапазон: "+range.start+" … "+range.endInclusive,fontSize=12.sp)}},confirmButton={TextButton({val n=num?:return@TextButton;when(key){"f"->update(selected,band.copy(f=n.roundToInt()));"g"->update(selected,band.copy(g=n));"q"->update(selected,band.copy(q=round(n*100)/100));"pre"->change(s.copy(pre=round(n)));else->change(s.copy(global=n))};editField=""},enabled=valid){Text("Готово")}},dismissButton={TextButton({editField=""}){Text("Отмена")}})
     }
 }
-@Composable private fun Param(title:String,value:String,modifier:Modifier=Modifier,click:()->Unit){Surface(modifier.height(46.dp).clickable(onClick=click),shape=RoundedCornerShape(9.dp),color=MaterialTheme.colorScheme.surfaceVariant){Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Text(title,fontSize=10.sp);Text(value,fontSize=12.sp,maxLines=1)}}}
-@Composable private fun Fader(b:Band,index:Int,active:Boolean,accent:Color,modifier:Modifier,select:()->Unit,change:(Double)->Unit){
-    val latest by rememberUpdatedState(change);val pick by rememberUpdatedState(select);val track=MaterialTheme.colorScheme.outlineVariant;val inactive=MaterialTheme.colorScheme.onSurfaceVariant;val valColor=if(active)accent else inactive
-    Column(modifier,horizontalAlignment=Alignment.CenterHorizontally){Text(fmt(b.g),fontSize=10.sp,color=valColor,maxLines=1);Canvas(Modifier.weight(1f).fillMaxWidth().semantics{contentDescription="Полоса "+(index+1)+", "+fmt(b.g)+" дБ";progressBarRangeInfo=ProgressBarRangeInfo(b.g.toFloat().coerceIn(DeviceProfile.MIN_GAIN.toFloat(),DeviceProfile.MAX_GAIN.toFloat()),DeviceProfile.MIN_GAIN.toFloat()..DeviceProfile.MAX_GAIN.toFloat(),299);setProgress{if(b.type in 4..5)false else{pick();latest(it.toDouble().coerceIn(DeviceProfile.MIN_GAIN,DeviceProfile.MAX_GAIN));true}}}.pointerInput(index){detectTapGestures(onTap={pick()})}.pointerInput(index,b.type){detectDragGestures(onDragStart={pick()},onDrag={ch,_->ch.consume();val top=9.dp.toPx();val end=(size.height-top).coerceAtLeast(top+1);val t=((ch.position.y-top)/(end-top)).coerceIn(0f,1f);if(b.type !in 4..5)latest(round(DeviceProfile.gainAt(t.toDouble())*10)/10.0)})}){
-        val x=size.width/2;val top=9.dp.toPx();val end=(size.height-top).coerceAtLeast(top+1);val y=top+(end-top)*DeviceProfile.fraction(b.g).toFloat();val zero=top+(end-top)*DeviceProfile.fraction(0.0).toFloat()
+@Composable private fun Param(title:String,value:String,modifier:Modifier=Modifier,enabled:Boolean=true,click:()->Unit){Surface(modifier.height(46.dp).clickable(enabled=enabled,onClick=click),shape=RoundedCornerShape(9.dp),color=MaterialTheme.colorScheme.surfaceVariant){Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Text(title,fontSize=10.sp);Text(value,fontSize=12.sp,maxLines=1)}}}
+@Composable private fun Fader(b:Band,index:Int,active:Boolean,accent:Color,modifier:Modifier,relative:Boolean,select:()->Unit,change:(Double)->Unit){
+    val latest by rememberUpdatedState(change);val pick by rememberUpdatedState(select);val currentGain by rememberUpdatedState(b.g);val track=MaterialTheme.colorScheme.outlineVariant;val inactive=MaterialTheme.colorScheme.onSurfaceVariant;val valColor=if(active)accent else inactive
+    Column(modifier,horizontalAlignment=Alignment.CenterHorizontally){Text(if(b.type in 4..5)"—" else fmt(b.g),fontSize=10.sp,color=valColor,maxLines=1);Canvas(Modifier.weight(1f).fillMaxWidth().semantics{contentDescription="Полоса "+(index+1)+", "+fmt(b.g)+" дБ";progressBarRangeInfo=ProgressBarRangeInfo(b.g.toFloat().coerceIn(DeviceProfile.MIN_GAIN.toFloat(),DeviceProfile.MAX_GAIN.toFloat()),DeviceProfile.MIN_GAIN.toFloat()..DeviceProfile.MAX_GAIN.toFloat(),299);setProgress{if(b.type in 4..5)false else{pick();latest(it.toDouble().coerceIn(DeviceProfile.MIN_GAIN,DeviceProfile.MAX_GAIN));true}}}.pointerInput(index){detectTapGestures(onTap={pick()})}.pointerInput(index,relative,b.type in 4..5){
+        var accumulated=0.0
+        detectDragGestures(onDragStart={pick();accumulated=currentGain.coerceIn(DeviceProfile.MIN_GAIN,DeviceProfile.MAX_GAIN)},onDrag={ch,delta->ch.consume()
+            val top=9.dp.toPx();val end=(size.height-top).coerceAtLeast(top+1);val span=end-top
+            if(b.type !in 4..5){
+                accumulated=if(relative)DeviceProfile.relativeGain(accumulated,delta.y.toDouble(),span.toDouble())else DeviceProfile.gainAt(((ch.position.y-top)/span).toDouble())
+                latest(round(accumulated*10)/10.0)
+            }
+        })
+    }){
+        val x=size.width/2;val top=9.dp.toPx();val end=(size.height-top).coerceAtLeast(top+1);val y=top+(end-top)*DeviceProfile.fraction(if(b.type in 4..5)0.0 else b.g).toFloat();val zero=top+(end-top)*DeviceProfile.fraction(0.0).toFloat()
         drawLine(track,Offset(x,top),Offset(x,end),4.dp.toPx(),StrokeCap.Round);drawLine(inactive.copy(alpha=.55f),Offset(x-7.dp.toPx(),zero),Offset(x+7.dp.toPx(),zero),1.dp.toPx())
-        val half=min(13.dp.toPx(),size.width*.42f);drawRoundRect(if(active)accent else inactive.copy(alpha=if(b.type==0).35f else .8f),topLeft=Offset(x-half,y-8.dp.toPx()),size=androidx.compose.ui.geometry.Size(half*2,16.dp.toPx()),cornerRadius=androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
+        val half=min(13.dp.toPx(),size.width*.42f);drawRoundRect(if(b.type in 4..5)inactive.copy(alpha=.25f) else if(active)accent else inactive.copy(alpha=if(b.type==0).35f else .8f),topLeft=Offset(x-half,y-8.dp.toPx()),size=androidx.compose.ui.geometry.Size(half*2,16.dp.toPx()),cornerRadius=androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
     };Text(freq(b.f),fontSize=10.sp,color=valColor,maxLines=1);Text((index+1).toString(),fontSize=10.sp,color=valColor)}
 }

@@ -7,6 +7,7 @@ import java.io.IOException
 
 /** Read-only session. Endpoint selection is the same as v0.6 MainActivity.Session. */
 class NativeUsb(manager:UsbManager,d:UsbDevice,private val log:(String)->Unit):Closeable {
+    class ReadTimeout(val sub:Int,val index:Int):IOException("Нет ответа: "+sub+if(sub==9)" / полоса "+(index+1)else "")
     private val conn=manager.openDevice(d)?:throw IOException("openDevice failed")
     private var iface:UsbInterface?=null
     private var input:UsbEndpoint?=null
@@ -38,7 +39,7 @@ class NativeUsb(manager:UsbManager,d:UsbDevice,private val log:(String)->Unit):C
             val count=conn.bulkTransfer(ep,buf,buf.size,200)
             if(count>0){val r=buf.copyOf(count);log("RX "+MainActivity.hex(r,count));if(NativePeq.matches(r,sub))return r}
         }
-        throw IOException("Нет ответа: "+sub+if(sub==9)" / полоса "+(index+1)else "")
+        throw ReadTimeout(sub,index)
     }
     fun readAll(progress:(String)->Unit):ReadResult{
         progress("Чтение прошивки…");val v=read(12);val firmware=v.drop(4).takeWhile{it!=0.toByte()}.toByteArray().toString(Charsets.UTF_8)

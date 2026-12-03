@@ -19,6 +19,8 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: node tests/bridge.test.js
+      - name: Compile and run native tests before signing
+        run: gradle --no-daemon :app:testDebugUnitTest :app:compileDebugKotlin
       - name: Build and verify permanently signed APK
         shell: bash
         env:
