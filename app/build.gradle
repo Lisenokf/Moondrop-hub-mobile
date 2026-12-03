@@ -1,5 +1,28 @@
 plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android'; id 'org.jetbrains.kotlin.plugin.compose' }
+def signingStore = System.getenv('HUB_SIGNING_STORE')
+def signingPassword = System.getenv('HUB_SIGNING_PASSWORD')
+if ((signingStore || signingPassword) && !(signingStore && signingPassword)) {
+    throw new GradleException('Both signing environment variables are required')
+}
 android {
+    signingConfigs {
+        if (signingStore && signingPassword) {
+            persistent {
+                storeFile file(signingStore)
+                storeType 'PKCS12'
+                storePassword signingPassword
+                keyAlias 'hubmobile'
+                keyPassword signingPassword
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (signingStore && signingPassword) {
+                signingConfig signingConfigs.persistent
+            }
+        }
+    }
     namespace 'dev.hubmobile'
     compileSdk 35
     defaultConfig {

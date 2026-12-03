@@ -3,3 +3,10 @@
 **/build/
 local.properties
 *.iml
+
+# Never commit signing keys or exported secrets
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.base64

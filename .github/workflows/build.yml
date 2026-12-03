@@ -19,7 +19,28 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: node tests/bridge.test.js
-      - run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Build and verify permanently signed APK
+        shell: bash
+        env:
+          HUB_KEYSTORE_B64: ${{ secrets.HUB_SIGNING_KEYSTORE }}
+          HUB_SIGNING_PASSWORD: ${{ secrets.HUB_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$HUB_KEYSTORE_B64" || -z "$HUB_SIGNING_PASSWORD" ]]; then
+            echo "::error::Configure HUB_SIGNING_KEYSTORE and HUB_SIGNING_PASSWORD once (see SIGNING.md). Refusing to publish an APK with a random signing key."
+            exit 1
+          fi
+          umask 077
+          export HUB_SIGNING_STORE="$RUNNER_TEMP/hubmobile-signing.p12"
+          trap 'rm -f "$HUB_SIGNING_STORE"' EXIT
+          printf '%s' "$HUB_KEYSTORE_B64" | base64 --decode > "$HUB_SIGNING_STORE"
+          unset HUB_KEYSTORE_B64
+          expected=$(keytool -exportcert -alias hubmobile -storetype PKCS12 -keystore "$HUB_SIGNING_STORE" -storepass:env HUB_SIGNING_PASSWORD | sha256sum | cut -d ' ' -f 1)
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          report=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk)
+          printf '%s\n' "$report"
+          actual=$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          [[ "$actual" == "$expected" ]] || { echo "::error::Signing certificate mismatch"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: Hub-Mobile-alpha-debug
