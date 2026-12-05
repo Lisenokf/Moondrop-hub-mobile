@@ -1,3 +1,7 @@
+# v0.15 Native — Build 17: shared FR and online catalog
+
+Shared selected Original/Target curves in DSP and FR; DSP includes Global and optional Preamp, FR shape comparison excludes both and aligns corrected response at reference when normalized. Runtime online downloads with provider labels and local curve library. Squiglink public phone_book directory is best-effort, with verified CHU II seed and no claim of complete cross-provider index. AutoEq targets are separately sourced; match measurement rig before fitting. No bulk dataset redistribution. Existing imported files stay intact. Permanent signing unchanged.
+
 # Hub Mobile — 0.15.0-alpha Native
 
 Persist auto-preview preference separately from USB session authorization. No automatic writes on startup, resume, import or successful device read; the next deliberate editor change may trigger volatile preview. On errors suspend until reread or explicit re-enable. Local FR measurement/target import, logarithmic interpolation and comparison with current EQ, experimental eight-band greedy AutoEQ, named preset library with JSON and PK-only AutoEQ text import/export, legacy draft recovery. Imported/calculated settings load into local editor only; use manual Apply to audition. No online FR catalog, official proprietary Hub config schema or cloud synchronization yet. Permanent signing retained.
