@@ -1,3 +1,7 @@
+# Build 19: Hangout 711 access
+
+Use the user-confirmed current Crinacle 711 page. Remove unconditional live target exclusion; public declarative config discovery may run, while explicit target restrictions and HTTP access denials still stop retrieval. Known graph target labels are candidates, not verified direct file URLs. Add an external browser link and clarify page versus file access. No cookie forwarding, authentication bypass or USB access for Hangout. Direct downloads still require runtime verification.
+
 # Build 19: source-specific targets
 
 Target picker shares the Original FR provider list plus common targets. Live public Squiglink target names are extracted from declarative config arrays without executing JS; HBB has a labeled list fallback based on its public page. No restricted Crinacle live target retrieval. Generic generated AutoEQ/Equalized placeholders excluded; real AutoEq in-ear remains a separate fixed target. Archived AutoEq reference columns are offered per model and explicitly labeled, not attributed as the reviewer's personal target. Direct file availability and config variants remain runtime-dependent.

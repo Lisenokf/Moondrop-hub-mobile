@@ -1,6 +1,7 @@
 package dev.hubmobile
 
 import android.content.SharedPreferences
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,10 +28,11 @@ import kotlin.math.*
 internal data class RemoteFr(val label:String,val provider:String,val files:List<String>,val target:Boolean=false,val autoEqCsv:Boolean=false,val archiveTarget:Boolean=false)
 internal object OnlineFr {
     private const val superBase="https://squig.link/data/"
+    const val crinaclePage="https://graph.hangout.audio/iem/711/"
     data class Provider(val name:String,val bases:List<String>,val indexKey:String?=null)
     val providers=listOf(
         Provider("Super* Review · Squiglink",listOf(superBase)),
-        Provider("Crinacle · IEC 60318-4 (711)",listOf("https://graph.hangout.audio/iem/711/data/","https://graph.hangout.audio/iem/711/")),
+        Provider("Crinacle · IEC 60318-4 (711)",listOf(crinaclePage+"data/",crinaclePage)),
         Provider("Hawaii Bad Boy · Squiglink",listOf("https://hbb.squig.link/data/")),
         Provider("Precogvision · Squiglink",listOf("https://precog.squig.link/data/")),
         Provider("RikudouGoku · Squiglink",listOf("https://rg.squig.link/data/")),
@@ -101,17 +103,17 @@ internal object OnlineFr {
             }
             return named+reference
         }
-        // Direct Crinacle target access can require a subscription. Do not fetch
-        // restricted target files or infer permission from their names in JS.
-        require(!p.name.startsWith("Crinacle")){"Прямой доступ к таргетам Crinacle может быть ограничен. Выбери архив AutoEq или импортируй разрешённый экспорт."}
+        // The current Hangout graph page is public. Do not blanket-block this
+        // provider; use the same public-config discovery as other live providers.
+        // An actual access refusal or explicit restriction still stops discovery.
         val known=when{
             p.name.startsWith("Hawaii") -> listOf("Bad Guy 2022","Crinacle 2023 Adjusted","Super 2022 Adjusted","Bad Guy","MRS","IEF","Timmy","Antdroid","RikudouGoku","Diffuse Field","Etymotic","Free Field","Precog","Redeyes")
+            p.name.startsWith("Crinacle") -> listOf("IEF Neutral 2020","IEF Preference 2025","Harman IE 2019 v2")
             p==providers.first() -> listOf("Super 22")
             else -> emptyList()
         }
         val names=mutableListOf<String>()
-        for(base in p.bases){
-            val root=base.removeSuffix("data/")
+        for(root in p.bases.map{it.removeSuffix("data/")}.distinct()){
             for(config in listOf(root+"config.js",root+"assets/js/config.js")){
                 try{
                     val script=get(config)
@@ -148,7 +150,7 @@ internal object OnlineFr {
         }finally{c.disconnect()}
     }
     private class MissingFile:Exception("Файл отсутствует")
-    private class AccessDenied:Exception("HTTP 403 · источник запретил скачивание. Используй разрешённый экспорт или другой источник.")
+    private class AccessDenied:Exception("HTTP 403 · отказ в прямом доступе к файлу. Сайт при этом может открываться в браузере.")
     /** Legacy Squiglink public directory. Keep source/rig identity visible. */
     fun catalog(provider:Provider,localIndex:String?=null):List<RemoteFr> {
         provider.indexKey?.let{key->
@@ -272,6 +274,10 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                     }
                 }
                 OutlinedButton({refresh()},enabled=!working){Text("Обновить каталог")}
+                if(provider.name.startsWith("Crinacle")&&provider.indexKey==null){
+                    TextButton({try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(OnlineFr.crinaclePage)))}catch(e:Exception){message="Не удалось открыть браузер"}},enabled=!working){Text("Открыть Crinacle 711 в браузере")}
+                    Text("Прямые файлы и страница графика могут иметь разный доступ. При отказе доступен архив AutoEq или импорт разрешённого файла.",style=MaterialTheme.typography.labelSmall)
+                }
             }
             if(onlineTab&&target)Text("Выбирай таргет под измерительный стенд. AutoEq reference — опора архивного расчёта, а не обязательно авторский таргет.",style=MaterialTheme.typography.labelSmall)
             if(working)LinearProgressIndicator(Modifier.fillMaxWidth())
