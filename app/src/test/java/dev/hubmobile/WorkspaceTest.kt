@@ -22,4 +22,14 @@ class WorkspaceTest{
    assertTrue(fit.after<fit.before);assertEquals(8,fit.state.bands.size);assertTrue(fit.state.pre<=0)
    assertTrue(fit.state.bands.all{NativePeq.q30Fits(it)})
  }
+
+ @Test fun dspOriginalReference(){
+   val a=FrFormat.parse("source","20 80\n500 70\n20000 90")
+   val b=FrFormat.parse("target","20 10\n500 0\n20000 20")
+   val r=DspFrReference(a,b,GraphNormalization(60.0,500))
+   assertEquals(60.0,r.base(500.0)!!,1e-8)
+   assertEquals(70.0,r.base(20.0)!!,1e-8)
+   assertEquals(60.0,b.at(500.0)!!+r.targetOffset,1e-8)
+   assertNull(r.base(10.0))
+ }
 }

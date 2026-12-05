@@ -1,0 +1,177 @@
+package dev.hubmobile
+
+import android.content.SharedPreferences
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.net.HttpURLConnection
+import java.net.URL
+import java.io.ByteArrayOutputStream
+import kotlin.math.*
+
+internal data class RemoteFr(val label:String,val provider:String,val files:List<String>,val target:Boolean=false)
+internal object OnlineFr {
+    private const val superBase="https://squig.link/data/"
+    private const val autoBase="https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/targets/"
+    fun segment(s:String):String=Uri.encode(s)
+    val seed=listOf(RemoteFr("Moondrop Chu 2","Super* Review · Squiglink",listOf(superBase+"Moondrop%20Chu%202%20L.txt",superBase+"Moondrop%20Chu%202%20R.txt")))
+    val targets=listOf(
+        RemoteFr("Harman in-ear 2019","AutoEq · IEM",listOf(autoBase+"Harman%20in-ear%202019.csv"),true),
+        RemoteFr("Harman in-ear 2019 without bass","AutoEq · IEM",listOf(autoBase+"Harman%20in-ear%202019%20without%20bass.csv"),true),
+        RemoteFr("AutoEq in-ear","AutoEq · IEM",listOf(autoBase+"AutoEq%20in-ear.csv"),true),
+        RemoteFr("Harman over-ear 2018","AutoEq · Over-ear",listOf(autoBase+"Harman%20over-ear%202018.csv"),true),
+        RemoteFr("Harman over-ear 2018 without bass","AutoEq · Over-ear",listOf(autoBase+"Harman%20over-ear%202018%20without%20bass.csv"),true),
+        RemoteFr("Super 22 Target","Super* Review · Squiglink",listOf(superBase+"Super%2022%20Target.txt"),true)
+    )
+    private fun get(address:String):String {
+        val url=URL(address)
+        require(url.protocol=="https"&&url.host in listOf("squig.link","raw.githubusercontent.com")&&url.userInfo==null&&url.port==-1){"Недопустимый источник"}
+        val c=url.openConnection() as HttpURLConnection
+        c.connectTimeout=10000;c.readTimeout=10000;c.instanceFollowRedirects=false
+        c.setRequestProperty("User-Agent","HubMobile/0.15 (user-initiated FR download)")
+        c.setRequestProperty("Accept","text/plain, application/json, text/csv, */*")
+        try{
+            val status=c.responseCode
+            if(status==404)throw MissingFile()
+            require(status in 200..299){"HTTP "+status}
+            require(c.contentLength<=2_000_000){"Файл слишком большой"}
+            return c.inputStream.use{input->
+                val out=ByteArrayOutputStream();val buf=ByteArray(8192)
+                while(true){val n=input.read(buf);if(n<0)break;if(n==0)continue;require(out.size()+n<=2_000_000){"Файл слишком большой"};out.write(buf,0,n)}
+                out.toString("UTF-8")
+            }
+        }finally{c.disconnect()}
+    }
+    private class MissingFile:Exception("Файл отсутствует")
+    /** Legacy Squiglink public directory. Keep source/rig identity visible. */
+    fun catalog():List<RemoteFr> {
+        val raw=get(superBase+"phone_book.json")
+        val root=JSONTokener(raw).nextValue()
+        val brands=when(root){is JSONArray->root;is JSONObject->root.optJSONArray("brands")?:error("Неизвестный формат каталога");else->error("Неизвестный формат каталога")}
+        val out=mutableListOf<RemoteFr>()
+        fun add(brand:String,model:String,file:String){
+            if(file.isBlank()||file.length>200||file.any{it=='/'||it=='\\'}||file=="."||file=="..")return
+            val base=superBase+segment(file.removeSuffix(".txt"))
+            val label=if(model.startsWith(brand,true))model else "$brand $model"
+            out.add(RemoteFr(label.trim(),"Super* Review · Squiglink",listOf(base+"%20L.txt",base+"%20R.txt")))
+        }
+        for(i in 0 until brands.length().coerceAtMost(2000)){
+            val group=brands.optJSONObject(i)?:continue
+            val brand=group.optString("name")
+            val phones=group.optJSONArray("phones")?:continue
+            for(j in 0 until phones.length().coerceAtMost(3000)){
+                val p=phones.optJSONObject(j)?:continue;val name=p.optString("name")
+                when(val f=p.opt("file")){
+                    is String->add(brand,name,f)
+                    is JSONArray->for(k in 0 until f.length().coerceAtMost(30)){
+                        when(val v=f.opt(k)){
+                            is String->add(brand,name+" · "+v,v)
+                            is JSONObject->add(brand,name+" · "+v.optString("name"),v.optString("file"))
+                        }
+                    }
+                }
+                if(out.size>=12000)break
+            }
+            if(out.size>=12000)break
+        }
+        require(out.isNotEmpty()){"Каталог пуст"}
+        return (seed+out).distinctBy{it.files}.sortedBy{it.label.lowercase()}
+    }
+    fun download(entry:RemoteFr):FrCurve {
+        val channels=entry.files.mapNotNull{address->
+            try{FrFormat.parse(entry.label,get(address))}catch(e:MissingFile){null}
+        }
+        require(channels.isNotEmpty()){"Измерение не найдено. Возможно, используются отдельные замеры L1/R1."}
+        if(channels.size==1){
+            val suffix=if(entry.target)"" else " · один канал"
+            return FrCurve((entry.label+" · "+entry.provider+suffix).take(120),channels.first().points)
+        }
+        val lo=channels.maxOf{it.low};val hi=channels.minOf{it.high}
+        require(hi>lo){"Нет общей области каналов"}
+        val grid=(channels.flatMap{it.points.map{p->p.hz}}.filter{it in lo..hi}.distinct().sorted())
+        val f=if(grid.size<=10000)grid else (0..4095).map{(lo*(hi/lo).pow(it/4095.0)).coerceIn(lo,hi)}
+        return FrCurve((entry.label+" · "+entry.provider+" · L/R avg").take(120),f.map{hz->FrPoint(hz,channels.map{it.at(hz)!!}.average())})
+    }
+}
+
+private fun library(p:SharedPreferences,target:Boolean):List<FrCurve> = runCatching{
+    val a=JSONArray(p.getString(if(target)"fr_targets_v2" else "fr_originals_v2","[]"))
+    (0 until a.length()).mapNotNull{i->runCatching{val v=a.getJSONObject(i);FrFormat.parse(v.getString("name"),v.getString("raw"))}.getOrNull()}
+}.getOrDefault(emptyList())
+private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
+    val key=if(target)"fr_targets_v2" else "fr_originals_v2"
+    val a=JSONArray()
+    (listOf(c)+library(p,target).filter{it.name!=c.name}).take(24).forEach{v->a.put(JSONObject().put("name",v.name).put("raw",v.text()))}
+    p.edit().putString(key,a.toString()).apply()
+}
+
+@Composable internal fun CurvePicker(prefs:SharedPreferences,target:Boolean,current:FrCurve?,choose:(FrCurve?)->Unit,close:()->Unit){
+    val ctx=LocalContext.current;val scope=rememberCoroutineScope()
+    var local by remember(target){mutableStateOf((listOfNotNull(current)+library(prefs,target)).distinctBy{it.name})}
+    var online by remember(target){mutableStateOf(if(target)OnlineFr.targets else OnlineFr.seed)}
+    var query by remember{mutableStateOf("")}
+    var working by remember{mutableStateOf(false)}
+    var message by remember{mutableStateOf("")}
+    var onlineTab by remember{mutableStateOf(false)}
+    fun selected(c:FrCurve){putLibrary(prefs,target,c);choose(c)}
+    val launcher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null){working=true;scope.launch{
+            try{val curve=withContext(Dispatchers.IO){val (name,raw)=ctx.readLocal(uri);FrFormat.parse(name,raw)};selected(curve)}
+            catch(e:CancellationException){throw e}catch(e:Exception){message=e.message?:"Ошибка импорта"}finally{working=false}
+        }}
+    }
+    AlertDialog(onDismissRequest={if(!working)close()},title={Text(if(target)"Target FR" else "Original FR")},text={
+        Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                FilterChip(!onlineTab,{onlineTab=false},label={Text("Локальные")},enabled=!working)
+                FilterChip(onlineTab,{onlineTab=true},label={Text("Онлайн")},enabled=!working)
+            }
+            OutlinedTextField(query,{query=it},singleLine=true,label={Text("Поиск")},modifier=Modifier.fillMaxWidth(),enabled=!working)
+            if(onlineTab&&!target)OutlinedButton({
+                working=true;message="Загрузка каталога…"
+                scope.launch{
+                    try{online=withContext(Dispatchers.IO){OnlineFr.catalog()};message="Моделей / вариантов: "+online.size}
+                    catch(e:CancellationException){throw e}catch(e:Exception){message="Каталог недоступен: "+(e.message?:"ошибка сети")+". Доступны проверенные позиции и импорт."}finally{working=false}
+                }
+            },enabled=!working){Text("Обновить каталог Squiglink")}
+            if(onlineTab&&target)Text("Выбирай таргет под измерительный стенд. Источники указаны у каждой кривой.",style=MaterialTheme.typography.labelSmall)
+            if(working)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.labelSmall)
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max=300.dp)){
+                if(onlineTab){
+                    val visible=online.filter{(it.label+" "+it.provider).contains(query,true)}
+                    items(visible.take(120)){entry->
+                        TextButton(onClick={
+                            working=true;message="Загрузка "+entry.label
+                            scope.launch{
+                                try{val c=withContext(Dispatchers.IO){OnlineFr.download(entry)};selected(c)}
+                                catch(e:CancellationException){throw e}catch(e:Exception){message=e.message?:"Ошибка скачивания"}finally{working=false}
+                            }
+                        },enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text(entry.label);Text(entry.provider,style=MaterialTheme.typography.labelSmall)}}
+                    }
+                    if(visible.size>120)item{Text("Уточни запрос, чтобы показать остальные результаты.")}
+                    if(visible.isEmpty())item{Text("Ничего не найдено")}
+                }else{
+                    item{TextButton({launcher.launch(arrayOf("*/*"))},enabled=!working){Text("Импорт TXT / CSV / TSV")}}
+                    item{TextButton({choose(null)},enabled=!working){Text(if(target)"Без таргета" else "Flat · без измерения")}}
+                    items(local.filter{it.name.contains(query,true)}){curve->TextButton({selected(curve)},enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text(curve.name);Text("${curve.points.size} точек · сохранено локально",style=MaterialTheme.typography.labelSmall)}}}
+                }
+            }
+        }
+    },confirmButton={TextButton(close,enabled=!working){Text("Закрыть")}})
+}
