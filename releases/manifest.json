@@ -1,0 +1,66 @@
+[
+  {
+    "tag": "v0.7.0-alpha",
+    "title": "Hub Mobile v0.7 Native",
+    "run": 46435038577,
+    "sha": "c32e592ddbf017515e6ba5444cc2130dcba12038",
+    "notes": "releases/0.7.md",
+    "asset": null
+  },
+  {
+    "tag": "v0.9.0-alpha",
+    "title": "Hub Mobile v0.9 Native",
+    "run": 47091669739,
+    "sha": "c037c5930a41f2144165ef188b15a66b698780cc",
+    "notes": "releases/0.9.md",
+    "asset": null
+  },
+  {
+    "tag": "v0.10.0-alpha",
+    "title": "Hub Mobile v0.10 Native",
+    "run": 47535711770,
+    "sha": "7341803d6e1b3d6fd9ee348466ac9dbdfaa3af4b",
+    "notes": "releases/0.10.md",
+    "asset": null
+  },
+  {
+    "tag": "v0.11.0-alpha",
+    "title": "Hub Mobile v0.11 Native",
+    "run": 47537847147,
+    "sha": "42803195e650e94080f9922a2a287b762a5d4bb2",
+    "notes": "releases/0.11.md",
+    "asset": null
+  },
+  {
+    "tag": "v0.12.0-alpha",
+    "title": "Hub Mobile v0.12 Native",
+    "run": 47541730294,
+    "sha": "acfaa239248f0d6f26688ec9f95499aa16c1b6ab",
+    "notes": "releases/0.12.md",
+    "asset": null
+  },
+  {
+    "tag": "v0.13.0-alpha",
+    "title": "Hub Mobile v0.13 Native",
+    "run": 47545564922,
+    "sha": "04a039775524695081467cd1f937b6f5f6672b99",
+    "notes": "releases/0.13.md",
+    "asset": null
+  },
+  {
+    "tag": "v0.14.0-alpha-build15",
+    "title": "Hub Mobile v0.14 Native — Build 15",
+    "run": 47548164583,
+    "sha": "9f861034e426a1d959d03199d6b2ee0319097ed9",
+    "notes": "releases/0.14.md",
+    "asset": null
+  },
+  {
+    "tag": "v0.15.0-alpha-build19",
+    "title": "Hub Mobile v0.15 Native — Build 19",
+    "run": 47559058281,
+    "sha": "e56f495037770e2365ed07e625894212bcfdc56d",
+    "notes": "releases/0.15.md",
+    "asset": "HubMobile-v0.15-Build19-Signed.apk"
+  }
+]
