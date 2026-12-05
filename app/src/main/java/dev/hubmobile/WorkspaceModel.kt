@@ -90,23 +90,37 @@ internal object LocalAutoEq{
 }
 internal object PeqTextFormat{
     private val prePattern=Regex("""^Preamp:\s*([+-]?\d+(?:\.\d+)?)\s*dB\s*$""",RegexOption.IGNORE_CASE)
-    private val filterPattern=Regex("""^Filter\s+\d+:\s*(ON|OFF)\s+PK\s+Fc\s+([0-9]+(?:\.[0-9]+)?)\s+Hz\s+Gain\s+([+-]?\d+(?:\.\d+)?)\s+dB\s+Q\s+([0-9]+(?:\.[0-9]+)?)\s*$""",RegexOption.IGNORE_CASE)
-    fun parse(raw:String,global:Double):PeqState{
-        val bands=mutableListOf<Band>();var pre=0.0
+    private val filterPattern=Regex("""^Filter\s+(\d+):\s*(ON|OFF)\s+(PK|LSQ|HSQ|LPF|HPF|LPQ|HPQ|LP|HP|LS|HS)\s+Fc\s+([0-9]+(?:\.[0-9]+)?)\s+Hz\s+Gain\s+([+-]?\d+(?:\.\d+)?)\s+dB\s+Q\s+([0-9]+(?:\.[0-9]+)?)\s*$""",RegexOption.IGNORE_CASE)
+    fun parse(raw:String,global:Double,defaultPre:Double=0.0):PeqState{
+        val bands=MutableList(8){Band()};val seen=mutableSetOf<Int>();var pre=defaultPre
         for(line in raw.lineSequence().map{it.trim().trimStart('\uFEFF')}){
             if(line.isBlank()||line.startsWith("#"))continue
             val p=prePattern.matchEntire(line)
             if(p!=null){pre=p.groupValues[1].toDouble();continue}
-            val m=filterPattern.matchEntire(line)?:error("Поддерживается текст AutoEQ с фильтрами PK")
-            val b=Band(if(m.groupValues[1].equals("ON",true))2 else 0,m.groupValues[2].toDouble().roundToInt(),m.groupValues[3].toDouble(),m.groupValues[4].toDouble())
-            require(bands.size<8){"В FreeDSP Mini только 8 полос"}
-            NativeWrite.canonical(b);bands.add(b)
+            val m=filterPattern.matchEntire(line)?:error("Неизвестный формат фильтра: "+line.take(80))
+            val index=m.groupValues[1].toInt()-1
+            require(index in 0..7&&seen.add(index)){"Недопустимый или повторный номер полосы"}
+            val type=when(m.groupValues[3].uppercase(java.util.Locale.ROOT)){"LS","LSQ"->1;"PK"->2;"HS","HSQ"->3;"LP","LPQ","LPF"->4;else->5}
+            val b=Band(if(m.groupValues[2].equals("ON",true))type else 0,m.groupValues[4].toDouble().roundToInt(),m.groupValues[5].toDouble(),m.groupValues[6].toDouble())
+            require(NativePeq.valid(b)&&b.q in DeviceProfile.qRange&&b.g in DeviceProfile.gainRange){"Параметры фильтра вне диапазона"}
+            if(b.type!=0)NativeWrite.canonical(b)
+            bands[index]=b
         }
-        require(bands.isNotEmpty()){"Фильтры не найдены"}
+        require(seen.isNotEmpty()){"Фильтры не найдены"}
         require(pre.isFinite()&&pre in -30.0..12.0){"Preamp вне диапазона"}
-        while(bands.size<8)bands.add(Band())
         val s=PeqState(bands,pre,global.roundToInt().toDouble().coerceIn(DeviceProfile.globalRange))
         NativeWrite.plan(NativePeq.defaults(),s);return s
+    }
+    fun exportHub(s:PeqState):String{
+        require(s.bands.size==8)
+        return buildString{
+            s.bands.forEachIndexed{i,b->
+                require(NativePeq.valid(b))
+                val type=if(b.type==0)"PK" else NativePeq.names[b.type]
+                val mode=if(b.type==0)"OFF" else "ON"
+                appendLine("Filter "+(i+1)+": "+mode+" "+type+" Fc "+b.f+" Hz Gain "+fmt(b.g,1)+" dB Q "+fmt(b.q,3))
+            }
+        }
     }
     fun export(s:PeqState):String{
         require(s.bands.all{it.type==0||it.type==2}){"Для полочных и pass-фильтров используй JSON"}

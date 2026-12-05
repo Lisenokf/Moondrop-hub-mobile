@@ -174,7 +174,7 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
                     require(!j.has("format")||j.optString("format")=="hub-mobile-peq-v1"){"Неизвестный формат JSON"}
                     val obj=j.optJSONObject("state")?:j
                     SavedPeq(UUID.randomUUID().toString(),j.optString("name",name.substringBeforeLast('.')).take(80),validate(decode(obj.toString())))
-                }else SavedPeq(UUID.randomUUID().toString(),name.substringBeforeLast('.').take(80),PeqTextFormat.parse(raw,state.global))
+                }else SavedPeq(UUID.randomUUID().toString(),name.substringBeforeLast('.').take(80),PeqTextFormat.parse(raw,state.global,state.pre))
                 store(items+preset);message="Импортирован: "+preset.name
             }catch(e:Exception){message=e.message?:"Ошибка импорта"}finally{io=false}
         }}
@@ -187,13 +187,13 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
     }
     fun fileName(name:String)=name.replace(Regex("[^\\p{L}\\p{N}._-]"),"_").take(60).ifBlank{"preset"}
     fun json(name:String,s:PeqState){try{exportData=JSONObject().put("format","hub-mobile-peq-v1").put("name",name).put("state",JSONObject(encode(s))).toString(2);exportJson.launch(fileName(name)+".json")}catch(e:Exception){message=e.message?:"Ошибка экспорта"}}
-    fun text(name:String,s:PeqState){try{exportData=PeqTextFormat.export(s);require(s.bands.any{it.type==2}){"Нет активных PK-фильтров"};exportText.launch(fileName(name)+".txt")}catch(e:Exception){message=e.message?:"Ошибка экспорта"}}
+    fun text(name:String,s:PeqState){try{exportData=PeqTextFormat.exportHub(s);exportText.launch(fileName(name)+".txt")}catch(e:Exception){message=e.message?:"Ошибка экспорта"}}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp).padding(bottom=DockClearance),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("Пресеты",style=MaterialTheme.typography.titleLarge)
         Text("Библиотека на устройстве · ${items.size}/100",style=MaterialTheme.typography.bodySmall)
         Button({rename=null;naming=true},enabled=!busy&&!io,modifier=Modifier.fillMaxWidth()){Text("Сохранить текущий PEQ")}
         OutlinedButton({importPreset.launch(arrayOf("*/*"))},enabled=!busy&&!io,modifier=Modifier.fillMaxWidth()){Text("Импорт из файла")}
-        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){OutlinedButton({json("HubMobile",state)},enabled=!io,modifier=Modifier.weight(1f)){Text("Экспорт JSON")};OutlinedButton({text("AutoEQ",state)},enabled=!io,modifier=Modifier.weight(1f)){Text("Экспорт TXT")}}
+        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){OutlinedButton({json("HubMobile",state)},enabled=!io,modifier=Modifier.weight(1f)){Text("Экспорт JSON")};OutlinedButton({text("eq",state)},enabled=!io,modifier=Modifier.weight(1f)){Text("TXT Hub")}}
         if(io)LinearProgressIndicator(Modifier.fillMaxWidth())
         items.asReversed().forEach{item->
             key(item.id){OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
@@ -209,7 +209,7 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
             OutlinedButton({try{load(decode(prefs.getString(key,null)?:error("Нет копии")))}catch(e:Exception){message=e.message?:"Ошибка"}},enabled=!busy&&!io&&prefs.contains(key),modifier=Modifier.fillMaxWidth()){Text(label)}
         }
         if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.bodySmall)
-        Text("Загрузка не отправляет команды в ЦАП. JSON хранит все типы фильтров и Global Gain; TXT AutoEQ поддерживает только PK и сохраняет текущий Global при импорте.",style=MaterialTheme.typography.labelSmall)
+        Text("Загрузка не отправляет команды в ЦАП. JSON хранит все типы фильтров и Global Gain; TXT Hub — 8 полос, как на сайте. Preamp и Global Gain в TXT отсутствуют и сохраняются текущими при импорте. Для полной копии используй JSON.",style=MaterialTheme.typography.labelSmall)
     }
     if(naming){
         var name by remember(rename?.id){mutableStateOf(rename?.name?:"Новый пресет")}
@@ -218,4 +218,16 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
         },enabled=name.isNotBlank()){Text("Готово")}},dismissButton={TextButton({naming=false}){Text("Отмена")}})
     }
     deleting?.let{item->AlertDialog(onDismissRequest={deleting=null},title={Text("Удалить «${item.name}»?")},text={Text("Только локальный пресет. Настройки ЦАП не изменятся.")},confirmButton={TextButton({try{store(items.filter{it.id!=item.id});deleting=null}catch(e:Exception){message=e.message?:"Ошибка"}}){Text("Удалить")}},dismissButton={TextButton({deleting=null}){Text("Отмена")}})}
+}
+
+@Composable internal fun ExportHubButton(state:PeqState,enabled:Boolean,onStatus:(String)->Unit){
+    val ctx=LocalContext.current;val scope=rememberCoroutineScope()
+    var raw by remember{mutableStateOf("")}
+    val save=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->
+        if(uri!=null){val snapshot=raw;scope.launch{
+            try{withContext(Dispatchers.IO){ctx.writeLocal(uri,snapshot)};onStatus("TXT Hub сохранён")}
+            catch(e:Exception){onStatus(e.message?:"Ошибка экспорта")}
+        }}
+    }
+    TextButton({try{raw=PeqTextFormat.exportHub(state);save.launch("eq.txt")}catch(e:Exception){onStatus(e.message?:"Ошибка экспорта")}},enabled=enabled,contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)){Text("TXT",fontSize=11.sp)}
 }

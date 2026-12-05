@@ -1,3 +1,7 @@
+# v0.15 Native — Build 18: multiple FR providers and Hub TXT
+
+Provider selector: Super Review, Crinacle 711, HBB, Precogvision, RikudouGoku, Timmy, Avishai. Public graph sites verified; direct directory URLs are legacy-layout candidates and require runtime verification. No bypass of access restrictions. Catalogs remain separated and download on demand; missing catalogs show errors. Hub TXT import/export uses numbered filters, one gain decimal and three Q decimals, no preamp/global header; exact active LSQ/PK fixture tested; disabled/pass conventions not yet verified against website. JSON remains full backup. Desktop WebView always uses desktop UA, removes PC toggle; explicit USB connect authorizes known DSP commands, with manual revocation switch, page/detach revocation and Mini range checks. Firmware commands remain blocked. Physical write and online catalog testing required.
+
 # v0.15 Native — Build 17: shared FR and online catalog
 
 Shared selected Original/Target curves in DSP and FR; DSP includes Global and optional Preamp, FR shape comparison excludes both and aligns corrected response at reference when normalized. Runtime online downloads with provider labels and local curve library. Squiglink public phone_book directory is best-effort, with verified CHU II seed and no claim of complete cross-provider index. AutoEq targets are separately sourced; match measurement rig before fitting. No bulk dataset redistribution. Existing imported files stay intact. Permanent signing unchanged.

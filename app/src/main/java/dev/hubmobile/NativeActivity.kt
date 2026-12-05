@@ -307,7 +307,7 @@ class NativeActivity:ComponentActivity(){
             }
             if(tab==0){
                 Column(Modifier.fillMaxWidth().padding(horizontal=10.dp)){
-                    Row(verticalAlignment=Alignment.CenterVertically){Text(status,Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,maxLines=2);if(dirty&&connected)TextButton({writeConfirm=1},enabled=!busy&&!permissionPending,contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)){Text("Применить",fontSize=11.sp)}}
+                    Row(verticalAlignment=Alignment.CenterVertically){Text(status,Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,maxLines=2);ExportHubButton(state,!busy){status=it};if(dirty&&connected)TextButton({writeConfirm=1},enabled=!busy&&!permissionPending,contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)){Text("Применить",fontSize=11.sp)}}
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                         OutlinedButton({undoEdit(false)},Modifier.weight(.85f),enabled=canUndo&&!busy,contentPadding=PaddingValues(3.dp)){Text("↶ Отмена",fontSize=11.sp)}
                         OutlinedButton({undoEdit(true)},Modifier.weight(.85f),enabled=canRedo&&!busy,contentPadding=PaddingValues(3.dp)){Text("↷ Повтор",fontSize=11.sp)}

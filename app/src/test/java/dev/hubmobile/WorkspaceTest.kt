@@ -32,4 +32,17 @@ class WorkspaceTest{
    assertEquals(60.0,b.at(500.0)!!+r.targetOffset,1e-8)
    assertNull(r.base(10.0))
  }
+
+ @Test fun siteTxtRoundTrip(){
+   val raw="Filter 1: ON LSQ Fc 128 Hz Gain 2.6 dB Q 1.441\nFilter 2: ON PK Fc 358 Hz Gain -0.6 dB Q 1.289\nFilter 3: ON PK Fc 850 Hz Gain 2.6 dB Q 1.520\nFilter 4: ON PK Fc 1008 Hz Gain 1.4 dB Q 4.172\nFilter 5: ON PK Fc 1470 Hz Gain -0.9 dB Q 0.922\nFilter 6: ON PK Fc 3667 Hz Gain -1.9 dB Q 0.961\nFilter 7: ON PK Fc 5896 Hz Gain 2.3 dB Q 2.629\nFilter 8: ON PK Fc 8042 Hz Gain -0.9 dB Q 2.398\n"
+   val s=PeqTextFormat.parse(raw,-4.0,-3.0)
+   assertEquals(1,s.bands[0].type);assertEquals(1.441,s.bands[0].q,1e-9)
+   assertEquals(-3.0,s.pre,1e-9);assertEquals(-4.0,s.global,1e-9)
+   assertEquals(raw,PeqTextFormat.exportHub(s))
+ }
+ @Test fun siteTxtPreservesIndex(){
+   val s=PeqTextFormat.parse("Filter 8: ON HSQ Fc 8000 Hz Gain -2.0 dB Q 1.000",-4.0)
+   assertEquals(3,s.bands[7].type);assertEquals(0,s.bands[0].type)
+   assertEquals(8,PeqTextFormat.exportHub(s).trim().lines().size)
+ }
 }

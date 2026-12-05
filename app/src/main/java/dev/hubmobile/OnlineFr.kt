@@ -27,6 +27,17 @@ import kotlin.math.*
 internal data class RemoteFr(val label:String,val provider:String,val files:List<String>,val target:Boolean=false)
 internal object OnlineFr {
     private const val superBase="https://squig.link/data/"
+    data class Provider(val name:String,val bases:List<String>)
+    val providers=listOf(
+        Provider("Super* Review · Squiglink",listOf(superBase)),
+        Provider("Crinacle · IEC 60318-4 (711)",listOf("https://graph.hangout.audio/iem/711/data/","https://graph.hangout.audio/iem/711/")),
+        Provider("Hawaii Bad Boy · Squiglink",listOf("https://hbb.squig.link/data/")),
+        Provider("Precogvision · Squiglink",listOf("https://precog.squig.link/data/")),
+        Provider("RikudouGoku · Squiglink",listOf("https://rg.squig.link/data/")),
+        Provider("Timmy / Gizaudio · Squiglink",listOf("https://timmyv.squig.link/data/")),
+        Provider("Avishai · 711",listOf("https://avishai.squig.link/data/"))
+    )
+    private val hosts=providers.flatMap{it.bases}.map{URL(it).host}.toSet()+ "raw.githubusercontent.com"
     private const val autoBase="https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/targets/"
     fun segment(s:String):String=Uri.encode(s)
     val seed=listOf(RemoteFr("Moondrop Chu 2","Super* Review · Squiglink",listOf(superBase+"Moondrop%20Chu%202%20L.txt",superBase+"Moondrop%20Chu%202%20R.txt")))
@@ -40,7 +51,7 @@ internal object OnlineFr {
     )
     private fun get(address:String):String {
         val url=URL(address)
-        require(url.protocol=="https"&&url.host in listOf("squig.link","raw.githubusercontent.com")&&url.userInfo==null&&url.port==-1){"Недопустимый источник"}
+        require(url.protocol=="https"&&url.host in hosts&&url.userInfo==null&&url.port==-1){"Недопустимый источник"}
         val c=url.openConnection() as HttpURLConnection
         c.connectTimeout=10000;c.readTimeout=10000;c.instanceFollowRedirects=false
         c.setRequestProperty("User-Agent","HubMobile/0.15 (user-initiated FR download)")
@@ -59,16 +70,20 @@ internal object OnlineFr {
     }
     private class MissingFile:Exception("Файл отсутствует")
     /** Legacy Squiglink public directory. Keep source/rig identity visible. */
-    fun catalog():List<RemoteFr> {
-        val raw=get(superBase+"phone_book.json")
+    fun catalog(provider:Provider):List<RemoteFr> {
+        var last:Exception?=null
+        for(base in provider.bases){try{return parseCatalog(get(base+"phone_book.json"),provider,base)}catch(e:Exception){last=e}}
+        throw IllegalStateException("Не удалось загрузить каталог "+provider.name,last)
+    }
+    fun parseCatalog(raw:String,provider:Provider,baseUrl:String):List<RemoteFr> {
         val root=JSONTokener(raw).nextValue()
         val brands=when(root){is JSONArray->root;is JSONObject->root.optJSONArray("brands")?:error("Неизвестный формат каталога");else->error("Неизвестный формат каталога")}
         val out=mutableListOf<RemoteFr>()
         fun add(brand:String,model:String,file:String){
             if(file.isBlank()||file.length>200||file.any{it=='/'||it=='\\'}||file=="."||file=="..")return
-            val base=superBase+segment(file.removeSuffix(".txt"))
+            val base=baseUrl+segment(file.removeSuffix(".txt"))
             val label=if(model.startsWith(brand,true))model else "$brand $model"
-            out.add(RemoteFr(label.trim(),"Super* Review · Squiglink",listOf(base+"%20L.txt",base+"%20R.txt")))
+            out.add(RemoteFr(label.trim(),provider.name,listOf(base+"%20L.txt",base+"%20R.txt",base+".txt")))
         }
         for(i in 0 until brands.length().coerceAtMost(2000)){
             val group=brands.optJSONObject(i)?:continue
@@ -90,11 +105,13 @@ internal object OnlineFr {
             if(out.size>=12000)break
         }
         require(out.isNotEmpty()){"Каталог пуст"}
-        return (seed+out).distinctBy{it.files}.sortedBy{it.label.lowercase()}
+        return ((if(provider==providers.first())seed else emptyList())+out).distinctBy{it.files.take(2)}.sortedBy{it.label.lowercase()}
     }
     fun download(entry:RemoteFr):FrCurve {
-        val channels=entry.files.mapNotNull{address->
-            try{FrFormat.parse(entry.label,get(address))}catch(e:MissingFile){null}
+        fun fetch(address:String)=try{FrFormat.parse(entry.label,get(address))}catch(e:MissingFile){null}
+        val channels=if(entry.target)entry.files.mapNotNull{fetch(it)} else {
+            val stereo=entry.files.take(2).mapNotNull{fetch(it)}
+            if(stereo.isNotEmpty())stereo else entry.files.drop(2).mapNotNull{fetch(it)}
         }
         require(channels.isNotEmpty()){"Измерение не найдено. Возможно, используются отдельные замеры L1/R1."}
         if(channels.size==1){
@@ -123,6 +140,8 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
 @Composable internal fun CurvePicker(prefs:SharedPreferences,target:Boolean,current:FrCurve?,choose:(FrCurve?)->Unit,close:()->Unit){
     val ctx=LocalContext.current;val scope=rememberCoroutineScope()
     var local by remember(target){mutableStateOf((listOfNotNull(current)+library(prefs,target)).distinctBy{it.name})}
+    var provider by remember(target){mutableStateOf(OnlineFr.providers.first())}
+    var providerMenu by remember{mutableStateOf(false)}
     var online by remember(target){mutableStateOf(if(target)OnlineFr.targets else OnlineFr.seed)}
     var query by remember{mutableStateOf("")}
     var working by remember{mutableStateOf(false)}
@@ -133,11 +152,11 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
         if(working||target)return
         catalogAttempted=true;working=true;message="Загрузка каталога…"
         scope.launch{
-            try{online=withContext(Dispatchers.IO){OnlineFr.catalog()};message="Моделей / вариантов: "+online.size}
-            catch(e:CancellationException){throw e}catch(e:Exception){message="Каталог недоступен: "+(e.message?:"ошибка сети")+". Доступны проверенные позиции и импорт."}finally{working=false}
+            try{online=withContext(Dispatchers.IO){OnlineFr.catalog(provider)};message="Моделей / вариантов: "+online.size}
+            catch(e:CancellationException){throw e}catch(e:Exception){message="Каталог недоступен: "+(e.message?:"ошибка сети")+". Попробуй другой источник или импорт файла."}finally{working=false}
         }
     }
-    LaunchedEffect(onlineTab,target){if(onlineTab&&!target&&!catalogAttempted)refresh()}
+    LaunchedEffect(onlineTab,target,provider){if(onlineTab&&!target&&!catalogAttempted)refresh()}
     fun selected(c:FrCurve){putLibrary(prefs,target,c);choose(c)}
     val launcher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null){working=true;scope.launch{
@@ -152,7 +171,18 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                 FilterChip(onlineTab,{onlineTab=true},label={Text("Онлайн")},enabled=!working)
             }
             OutlinedTextField(query,{query=it},singleLine=true,label={Text("Поиск")},modifier=Modifier.fillMaxWidth(),enabled=!working)
-            if(onlineTab&&!target)OutlinedButton({refresh()},enabled=!working){Text("Обновить каталог Squiglink")}
+            if(onlineTab&&!target){
+                Box{
+                    OutlinedButton({providerMenu=true},enabled=!working,modifier=Modifier.fillMaxWidth()){Text(provider.name+" ▾")}
+                    DropdownMenu(providerMenu,{providerMenu=false}){
+                        OnlineFr.providers.forEach{p->DropdownMenuItem(text={Text(p.name)},onClick={
+                            providerMenu=false
+                            if(provider!=p){provider=p;online=if(p==OnlineFr.providers.first())OnlineFr.seed else emptyList();catalogAttempted=false;message=""}
+                        })}
+                    }
+                }
+                OutlinedButton({refresh()},enabled=!working){Text("Обновить каталог")}
+            }
             if(onlineTab&&target)Text("Выбирай таргет под измерительный стенд. Источники указаны у каждой кривой.",style=MaterialTheme.typography.labelSmall)
             if(working)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.labelSmall)
@@ -169,7 +199,7 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                         },enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text(entry.label);Text(entry.provider,style=MaterialTheme.typography.labelSmall)}}
                     }
                     if(visible.size>120)item{Text("Уточни запрос, чтобы показать остальные результаты.")}
-                    if(visible.isEmpty())item{Text("Ничего не найдено")}
+                    if(visible.isEmpty()&&!working)item{Text("Ничего не найдено. Проверь источник или запрос.")}
                 }else{
                     item{TextButton({launcher.launch(arrayOf("*/*"))},enabled=!working){Text("Импорт TXT / CSV / TSV")}}
                     item{TextButton({choose(null)},enabled=!working){Text(if(target)"Без таргета" else "Flat · без измерения")}}
