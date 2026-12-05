@@ -50,4 +50,14 @@ class NativePeqTest {
    assertFalse(sections.eq);assertTrue(sections.offset)
    assertTrue(sections.plus(b).eq);assertTrue(sections.plus(b).offset)
  }
+
+ @Test fun autoApplyGate(){
+   val gate=AutoApplyGate()
+   assertNull(gate.ticket())
+   gate.enable();val old=gate.ticket()!!
+   assertTrue(gate.valid(old))
+   gate.disable();assertFalse(gate.valid(old));assertNull(gate.ticket())
+   gate.enable();val fresh=gate.ticket()!!
+   assertFalse(gate.valid(old));assertTrue(gate.valid(fresh))
+ }
 }
