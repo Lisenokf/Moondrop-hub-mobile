@@ -1,3 +1,7 @@
+# v0.14 Native — dock polish (build 15)
+
+Removed tab press ripple only within the floating dock to avoid a second competing pill. Icon/label color follows the moving indicator instead of an independent animation. Compact label line height and small optical icon offset center the icon/label group. Version name stays 0.14.0-alpha; Android versionCode increments to 15. Haze backdrop, DSP/USB and permanent signing unchanged. Visual verification on device still required.
+
 # Hub Mobile — 0.14.0-alpha Native
 
 The selected floating navigation pill is now one moving foreground indicator with a damped spring, subtle elastic stretch, animated icon colors and bounds-aware RTL geometry. Backdrop Haze blur and auto-apply behavior are unchanged. Standard Compose animation duration scaling is respected. Device visual testing remains necessary. Permanent signing retained.

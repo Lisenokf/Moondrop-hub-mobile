@@ -1,10 +1,8 @@
 package dev.hubmobile
 
 import android.os.Build
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,7 +11,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,13 +21,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.PlatformTextStyle
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -73,14 +71,18 @@ internal fun FloatingNav(hazeState:HazeState,labels:List<String>,selected:Int,se
         },horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically){
             labels.forEachIndexed{i,label->
                 val active=i==selected
-                val col by animateColorAsState(if(active)scheme.primary else scheme.onSurface,animationSpec=tween(180),label="Dock icon tint")
+                val col=lerp(scheme.onSurface,scheme.primary,DockIndicatorGeometry.highlight(position.value,i,labels.size))
                 val itemShape=RoundedCornerShape(25.dp)
                 Column(Modifier.weight(1f).fillMaxHeight().clip(itemShape)
-                    .clickable(role=Role.Tab){select(i)}.semantics{this.selected=active},
+                    .clickable(interactionSource=null,indication=null,role=Role.Tab){select(i)}.semantics{this.selected=active},
                     horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                    NavGlyph(i,col,Modifier.size(24.dp))
+                    // Compact actual text metrics, rather than inheriting the body
+                    // line height. Center the complete icon/label group.
+                    NavGlyph(i,col,Modifier.size(24.dp).offset(y=1.dp))
                     Spacer(Modifier.height(2.dp))
-                    Text(label,color=col,fontSize=10.sp,maxLines=1)
+                    Text(label,color=col,style=MaterialTheme.typography.labelSmall.copy(
+                        fontSize=10.sp,lineHeight=12.sp,platformStyle=PlatformTextStyle(includeFontPadding=false)
+                    ),maxLines=1)
                 }
             }
         }

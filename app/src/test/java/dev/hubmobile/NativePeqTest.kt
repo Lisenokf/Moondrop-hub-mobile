@@ -73,4 +73,13 @@ class NativePeqTest {
    val rtl=DockIndicatorGeometry.bounds(400f,4f,4,0f,0,true)
    assertEquals(b.left,rtl.left,0.001f)
  }
+
+ @Test fun dockHighlightFollowsPosition(){
+   assertEquals(1f,DockIndicatorGeometry.highlight(2f,2,4),.001f)
+   assertEquals(0f,DockIndicatorGeometry.highlight(2f,3,4),.001f)
+   assertEquals(.5f,DockIndicatorGeometry.highlight(1.5f,1,4),.001f)
+   assertEquals(.5f,DockIndicatorGeometry.highlight(1.5f,2,4),.001f)
+   assertEquals(0f,DockIndicatorGeometry.highlight(1.5f,3,4),.001f)
+   assertEquals(1f,DockIndicatorGeometry.highlight(3.2f,3,4),.001f)
+ }
 }
