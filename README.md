@@ -1,3 +1,7 @@
+# Build 19: source-specific targets
+
+Target picker shares the Original FR provider list plus common targets. Live public Squiglink target names are extracted from declarative config arrays without executing JS; HBB has a labeled list fallback based on its public page. No restricted Crinacle live target retrieval. Generic generated AutoEQ/Equalized placeholders excluded; real AutoEq in-ear remains a separate fixed target. Archived AutoEq reference columns are offered per model and explicitly labeled, not attributed as the reviewer's personal target. Direct file availability and config variants remain runtime-dependent.
+
 # Build 19 follow-up
 
 Additional public AutoEq catalogs: Crinacle (archived, not live), RTINGS and other authors; files are pinned to an upstream revision. HBB live target tries documented legacy locations, and a separately labeled public Squiglink lab snapshot is available. Additional verified AutoEq target filenames include Oratory1990, Harman IE 2016/2017, diffuse field, JM-1 and LMG. Target candidates are tried sequentially, not averaged. HTTP 403 is not bypassed. All live network paths still need device verification. Preset library validates rounded TXT before committing; undo grouping includes calculated preamp changes.

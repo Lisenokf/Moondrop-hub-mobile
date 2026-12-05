@@ -24,7 +24,7 @@ import java.net.URL
 import java.io.ByteArrayOutputStream
 import kotlin.math.*
 
-internal data class RemoteFr(val label:String,val provider:String,val files:List<String>,val target:Boolean=false,val autoEqCsv:Boolean=false)
+internal data class RemoteFr(val label:String,val provider:String,val files:List<String>,val target:Boolean=false,val autoEqCsv:Boolean=false,val archiveTarget:Boolean=false)
 internal object OnlineFr {
     private const val superBase="https://squig.link/data/"
     data class Provider(val name:String,val bases:List<String>,val indexKey:String?=null)
@@ -81,6 +81,52 @@ internal object OnlineFr {
         RemoteFr("JM-1 with Harman treble filter","AutoEq · Target",listOf(autoBase+"JM-1%20with%20Harman%20treble%20filter.csv"),true),
         RemoteFr("LMG 5128 0.6","AutoEq · Target",listOf(autoBase+"LMG%205128%200.6.csv"),true)
     )
+    val commonProvider=Provider("Общие таргеты / AutoEq",emptyList())
+    val targetProviders get()=listOf(commonProvider)+providers
+    private fun liveTarget(name:String,p:Provider):RemoteFr{
+        val label=name.removeSuffix(" Target")
+        val file=segment(label+" Target.txt")
+        return RemoteFr(label,p.name,p.bases.flatMap{base->listOf(base+file,base+"targets/"+file)}.distinct(),true)
+    }
+    fun targetCatalog(p:Provider,index:String?):List<RemoteFr>{
+        if(p==commonProvider)return targets
+        if(p.indexKey!=null){
+            // Preserve author/rig attribution: archived target is the reference used in
+            // that AutoEq result, NOT necessarily the measurement author's own tuning.
+            val reference=catalog(p,index).map{it.copy(label=it.label+" · reference",target=true,archiveTarget=true,provider=p.name+" · AutoEq reference")}
+            val named=when{
+                p.name.startsWith("Oratory") -> targets.filter{it.provider=="AutoEq · Oratory1990"}
+                p.name.startsWith("Super*") -> targets.filter{it.label=="Super 22 Target"}
+                else -> emptyList()
+            }
+            return named+reference
+        }
+        // Direct Crinacle target access can require a subscription. Do not fetch
+        // restricted target files or infer permission from their names in JS.
+        require(!p.name.startsWith("Crinacle")){"Прямой доступ к таргетам Crinacle может быть ограничен. Выбери архив AutoEq или импортируй разрешённый экспорт."}
+        val known=when{
+            p.name.startsWith("Hawaii") -> listOf("Bad Guy 2022","Crinacle 2023 Adjusted","Super 2022 Adjusted","Bad Guy","MRS","IEF","Timmy","Antdroid","RikudouGoku","Diffuse Field","Etymotic","Free Field","Precog","Redeyes")
+            p==providers.first() -> listOf("Super 22")
+            else -> emptyList()
+        }
+        val names=mutableListOf<String>()
+        for(base in p.bases){
+            val root=base.removeSuffix("data/")
+            for(config in listOf(root+"config.js",root+"assets/js/config.js")){
+                try{
+                    val script=get(config)
+                    if(Regex("""(?i)\bdisallow_target\s*=\s*true\b""").containsMatchIn(script))
+                        throw AccessDenied()
+                    val found=TargetCatalog.names(script)
+                    if(found.isNotEmpty()){names.addAll(found);break}
+                }catch(e:AccessDenied){throw e}catch(_:Exception){}
+            }
+            if(names.isNotEmpty())break
+        }
+        val result=(names+known).distinct().filter{TargetCatalog.allowed(it)}.map{liveTarget(it,p)}
+        require(result.isNotEmpty()){"Публичный список таргетов не найден. Доступен импорт файла или общий каталог."}
+        return result
+    }
     private fun get(address:String):String {
         val url=URL(address)
         require(url.protocol=="https"&&url.host in hosts&&url.userInfo==null&&url.port==-1){"Недопустимый источник"}
@@ -147,7 +193,7 @@ internal object OnlineFr {
         return ((if(provider==providers.first())seed else emptyList())+out).distinctBy{it.files.take(2)}.sortedBy{it.label.lowercase()}
     }
     fun download(entry:RemoteFr):FrCurve {
-        if(entry.autoEqCsv)return FrFormat.parseAutoEq((entry.label+" · "+entry.provider).take(120),get(entry.files.single()))
+        if(entry.autoEqCsv)return FrFormat.parseAutoEq((entry.label+" · "+entry.provider).take(120),get(entry.files.single()),if(entry.archiveTarget)"target" else "raw")
         fun fetch(address:String)=try{FrFormat.parse(entry.label,get(address))}catch(e:MissingFile){null}
         val channels=if(entry.target){
             // Candidate paths identify the same target, never average two versions.
@@ -183,7 +229,8 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
 @Composable internal fun CurvePicker(prefs:SharedPreferences,target:Boolean,current:FrCurve?,choose:(FrCurve?)->Unit,close:()->Unit){
     val ctx=LocalContext.current;val scope=rememberCoroutineScope()
     var local by remember(target){mutableStateOf((listOfNotNull(current)+library(prefs,target)).distinctBy{it.name})}
-    var provider by remember(target){mutableStateOf(OnlineFr.providers.first())}
+    val availableProviders=if(target)OnlineFr.targetProviders else OnlineFr.providers
+    var provider by remember(target){mutableStateOf(availableProviders.first())}
     var providerMenu by remember{mutableStateOf(false)}
     var online by remember(target){mutableStateOf(if(target)OnlineFr.targets else OnlineFr.seed)}
     var query by remember{mutableStateOf("")}
@@ -192,14 +239,14 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
     var onlineTab by remember{mutableStateOf(false)}
     var catalogAttempted by remember{mutableStateOf(false)}
     fun refresh(){
-        if(working||target)return
+        if(working)return
         catalogAttempted=true;working=true;message="Загрузка каталога…"
         scope.launch{
-            try{online=withContext(Dispatchers.IO){OnlineFr.catalog(provider,if(provider.indexKey!=null)ctx.assets.open("fr_provider_index.json").bufferedReader().use{it.readText()}else null)};message="Моделей / вариантов: "+online.size}
+            try{online=withContext(Dispatchers.IO){val index=if(provider.indexKey!=null)ctx.assets.open("fr_provider_index.json").bufferedReader().use{it.readText()}else null;if(target)OnlineFr.targetCatalog(provider,index)else OnlineFr.catalog(provider,index)};message=(if(target)"Таргетов / вариантов: " else "Моделей / вариантов: ")+online.size}
             catch(e:CancellationException){throw e}catch(e:Exception){message="Каталог недоступен: "+(e.message?:"ошибка сети")+". Попробуй другой источник или импорт файла."}finally{working=false}
         }
     }
-    LaunchedEffect(onlineTab,target,provider){if(onlineTab&&!target&&!catalogAttempted)refresh()}
+    LaunchedEffect(onlineTab,target,provider){if(onlineTab&&!catalogAttempted)refresh()}
     fun selected(c:FrCurve){putLibrary(prefs,target,c);choose(c)}
     val launcher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null){working=true;scope.launch{
@@ -214,19 +261,19 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                 FilterChip(onlineTab,{onlineTab=true},label={Text("Онлайн")},enabled=!working)
             }
             OutlinedTextField(query,{query=it},singleLine=true,label={Text("Поиск")},modifier=Modifier.fillMaxWidth(),enabled=!working)
-            if(onlineTab&&!target){
+            if(onlineTab){
                 Box{
                     OutlinedButton({providerMenu=true},enabled=!working,modifier=Modifier.fillMaxWidth()){Text(provider.name+" ▾")}
                     DropdownMenu(providerMenu,{providerMenu=false}){
-                        OnlineFr.providers.forEach{p->DropdownMenuItem(text={Text(p.name)},onClick={
+                        availableProviders.forEach{p->DropdownMenuItem(text={Text(p.name)},onClick={
                             providerMenu=false
-                            if(provider!=p){provider=p;online=if(p==OnlineFr.providers.first())OnlineFr.seed else emptyList();catalogAttempted=false;message=""}
+                            if(provider!=p){provider=p;online=if(target&&p==OnlineFr.commonProvider)OnlineFr.targets else if(!target&&p==OnlineFr.providers.first())OnlineFr.seed else emptyList();catalogAttempted=false;message=""}
                         })}
                     }
                 }
                 OutlinedButton({refresh()},enabled=!working){Text("Обновить каталог")}
             }
-            if(onlineTab&&target)Text("Выбирай таргет под измерительный стенд. Источники указаны у каждой кривой.",style=MaterialTheme.typography.labelSmall)
+            if(onlineTab&&target)Text("Выбирай таргет под измерительный стенд. AutoEq reference — опора архивного расчёта, а не обязательно авторский таргет.",style=MaterialTheme.typography.labelSmall)
             if(working)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.labelSmall)
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=300.dp)){

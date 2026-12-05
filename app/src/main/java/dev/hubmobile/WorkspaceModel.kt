@@ -42,10 +42,10 @@ internal object FrFormat{
         require(clean.size>=2){"Нужны минимум две точки в диапазоне 20–20000 Гц"}
         return FrCurve(name.take(120),clean)
     }
-    fun parseAutoEq(name:String,raw:String):FrCurve{
+    fun parseAutoEq(name:String,raw:String,column:String="raw"):FrCurve{
         val first=raw.lineSequence().firstOrNull()?.trim()?.trimStart('\uFEFF')?.split(',')?:error("Пустой CSV")
-        val frequency=first.indexOf("frequency");val measured=first.indexOf("raw")
-        require(frequency>=0&&measured>=0){"В CSV нет исходного измерения raw"}
+        val frequency=first.indexOf("frequency");val measured=first.indexOf(column)
+        require(frequency>=0&&measured>=0){"В CSV нет столбца "+column}
         return parse(name,raw.lineSequence().drop(1).filter{it.isNotBlank()}.joinToString("\n"){line->val c=line.split(',');require(c.size>max(frequency,measured));c[frequency]+","+c[measured]})
     }
     fun commonReference(a:FrCurve,b:FrCurve,requested:Int):Double{

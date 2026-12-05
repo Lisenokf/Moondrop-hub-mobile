@@ -70,4 +70,14 @@ class WorkspaceTest{
    val c=b.copy(bands=b.bands.mapIndexed{i,v->if(i==0)v.copy(g=2.0)else v},pre=-2.0)
    h.record(a,b,1000);h.record(b,c,1100);assertEquals(a,h.undo(c))
  }
+
+ @Test fun declarativeTargets(){
+   val script="""const targets = [{type:"Reviewer",files:["Bad Guy 2022","AutoEQ","Super 22"]},{type:"Neutral",files:['Diffuse Field','../secret']}]; const unrelated=["wrong"];"""
+   assertEquals(listOf("Bad Guy 2022","Super 22","Diffuse Field"),TargetCatalog.names(script))
+   assertEquals(emptyList<String>(),TargetCatalog.names("const targets = false;"))
+ }
+ @Test fun archiveTargetColumn(){
+   val c=FrFormat.parseAutoEq("target","frequency,raw,target\n100,60,99\n1000,70,88","target")
+   assertEquals(99.0,c.at(100.0)!!,1e-9)
+ }
 }
