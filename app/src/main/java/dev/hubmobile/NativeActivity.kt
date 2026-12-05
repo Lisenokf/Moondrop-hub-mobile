@@ -292,7 +292,7 @@ class NativeActivity:ComponentActivity(){
                         if(accentMode=="system"&&Build.VERSION.SDK_INT<31)Text("Android ниже 12: стандартная палитра")
                         if(accentMode=="custom"){Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){listOf("#80CBB2","#729DF5","#BA9BEF","#EE95AC","#EFAA72","#D9CE7A").forEach{hex->Box(Modifier.size(35.dp).clip(RoundedCornerShape(18.dp)).background(Color(android.graphics.Color.parseColor(hex))).clickable{accentHex=hex;updateAppearance()}.semantics{contentDescription=hex})}};var value by remember(accentHex){mutableStateOf(accentHex)};OutlinedTextField(value,{value=it},label={Text("HEX")},singleLine=true);TextButton({if(Regex("#[0-9a-fA-F]{6}").matches(value)){accentHex=value;updateAppearance()}}){Text("Применить цвет")}}
                         Row(verticalAlignment=Alignment.CenterVertically){Text("Разные цвета полос",Modifier.weight(1f));Switch(multi,{multi=it;updateAppearance()})}
-                        Text("Hub Mobile 0.13 Native · экспериментальная запись",style=MaterialTheme.typography.labelSmall)
+                        Text("Hub Mobile 0.14 Native · экспериментальная запись",style=MaterialTheme.typography.labelSmall)
                     }
                 }
             }

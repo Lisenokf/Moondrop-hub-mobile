@@ -60,4 +60,17 @@ class NativePeqTest {
    gate.enable();val fresh=gate.ticket()!!
    assertFalse(gate.valid(old));assertTrue(gate.valid(fresh))
  }
+
+ @Test fun dockIndicatorGeometry(){
+   val a=DockIndicatorGeometry.bounds(400f,4f,4,0f,0)
+   val b=DockIndicatorGeometry.bounds(400f,4f,4,3f,3)
+   assertEquals(0f,a.left,0.001f);assertEquals(97f,a.width,0.001f)
+   assertEquals(303f,b.left,0.001f);assertEquals(97f,b.width,0.001f)
+   val moving=DockIndicatorGeometry.bounds(400f,4f,4,1.5f,3)
+   assertTrue(moving.width>a.width);assertEquals(200f,moving.left+moving.width/2,0.001f)
+   val edge=DockIndicatorGeometry.bounds(400f,4f,4,3.2f,3)
+   assertEquals(400f,edge.left+edge.width,0.001f)
+   val rtl=DockIndicatorGeometry.bounds(400f,4f,4,0f,0,true)
+   assertEquals(b.left,rtl.left,0.001f)
+ }
 }
