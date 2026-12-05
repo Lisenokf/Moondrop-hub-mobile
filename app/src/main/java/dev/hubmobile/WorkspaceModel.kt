@@ -120,7 +120,7 @@ internal object PeqTextFormat{
 
 /** Stable reference for DSP graph and pointer geometry. Missing measurement ranges are not extrapolated. */
 internal class DspFrReference(val source:FrCurve?,val target:FrCurve?,val norm:GraphNormalization?){
-    val ref=if(source!=null&&target!=null)runCatching{FrFormat.commonReference(source,target,norm?.frequency?:500)}.getOrNull()
+    val ref=if(source!=null&&target!=null)runCatching{FrFormat.commonReference(requireNotNull(source),requireNotNull(target),norm?.frequency?:500)}.getOrNull()
         else (source?:target)?.let{(norm?.frequency?:500).toDouble().coerceIn(it.low,it.high)}
     val sourceOffset=if(norm!=null&&ref!=null)source?.at(ref)?.let{norm.level-it}?:0.0 else 0.0
     val targetOffset=if(norm!=null&&ref!=null)target?.at(ref)?.let{norm.level-it}?:0.0 else 0.0

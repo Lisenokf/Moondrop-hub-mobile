@@ -128,6 +128,16 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
     var working by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
     var onlineTab by remember{mutableStateOf(false)}
+    var catalogAttempted by remember{mutableStateOf(false)}
+    fun refresh(){
+        if(working||target)return
+        catalogAttempted=true;working=true;message="Загрузка каталога…"
+        scope.launch{
+            try{online=withContext(Dispatchers.IO){OnlineFr.catalog()};message="Моделей / вариантов: "+online.size}
+            catch(e:CancellationException){throw e}catch(e:Exception){message="Каталог недоступен: "+(e.message?:"ошибка сети")+". Доступны проверенные позиции и импорт."}finally{working=false}
+        }
+    }
+    LaunchedEffect(onlineTab,target){if(onlineTab&&!target&&!catalogAttempted)refresh()}
     fun selected(c:FrCurve){putLibrary(prefs,target,c);choose(c)}
     val launcher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null){working=true;scope.launch{
@@ -142,13 +152,7 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                 FilterChip(onlineTab,{onlineTab=true},label={Text("Онлайн")},enabled=!working)
             }
             OutlinedTextField(query,{query=it},singleLine=true,label={Text("Поиск")},modifier=Modifier.fillMaxWidth(),enabled=!working)
-            if(onlineTab&&!target)OutlinedButton({
-                working=true;message="Загрузка каталога…"
-                scope.launch{
-                    try{online=withContext(Dispatchers.IO){OnlineFr.catalog()};message="Моделей / вариантов: "+online.size}
-                    catch(e:CancellationException){throw e}catch(e:Exception){message="Каталог недоступен: "+(e.message?:"ошибка сети")+". Доступны проверенные позиции и импорт."}finally{working=false}
-                }
-            },enabled=!working){Text("Обновить каталог Squiglink")}
+            if(onlineTab&&!target)OutlinedButton({refresh()},enabled=!working){Text("Обновить каталог Squiglink")}
             if(onlineTab&&target)Text("Выбирай таргет под измерительный стенд. Источники указаны у каждой кривой.",style=MaterialTheme.typography.labelSmall)
             if(working)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.labelSmall)
