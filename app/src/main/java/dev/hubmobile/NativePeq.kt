@@ -4,7 +4,7 @@ import kotlin.math.*
 
 data class Band(val type:Int=0,val f:Int=1000,val g:Double=0.0,val q:Double=1.0)
 data class PeqState(val bands:List<Band>,val pre:Double=0.0,val global:Double=0.0)
-data class ReadResult(val state:PeqState,val firmware:String,val slot:Int)
+data class ReadResult(val state:PeqState,val firmware:String,val slot:Int,val rawBands:List<ByteArray> = emptyList())
 object NativePeq {
     val names=listOf("OFF","LSQ","PK","HSQ","LPF","HPF")
     fun defaults()=PeqState(listOf(60,120,250,500,1000,2000,4000,8000).map { Band(f=it) })

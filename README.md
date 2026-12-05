@@ -1,3 +1,7 @@
+# Hub Mobile — 0.10.0-alpha Native
+
+Default EQ-only reference normalization 60 dB at 500 Hz, configurable or switchable to gain view. Not calibrated SPL or measured headphone FR. Exact official graph visual parity not verified. Experimental explicit Mini writes: fresh read, require active custom slot 7 and matching HID descriptor, backup decoded parameters and raw bands before change, write only changed bands and gains, check Q2.30 range and quantized stability, read back and verify parameters and changed coefficient bytes, separate flash confirmation. No firmware or automatic slider writes. On any failure stop, reread and use backup; partial volatile changes possible. Verify persistence by physical reconnect. Source: Hub Moon reverse engineering (MIT), independently described 0x4B commands. Native writes not yet physically validated on Mini. Permanent signing unchanged.
+
 # Hub Mobile — 0.9.0-alpha Native
 
 Enumerates supported USB devices without permission; manual selection grants access and reads PEQ. One fresh HID session retry on firmware-response timeout. Relative fader movement by default, optional absolute mode in settings. LP/HP exposed for local editing, gain disabled for pass filters. Slot and DSP calculation rate moved to settings. Native device writes remain disabled. Persistent signing requires repository secrets (SIGNING.md). Lower gain bound remains provisional. Physical-device retry and UI behavior require testing.

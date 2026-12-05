@@ -46,6 +46,6 @@ internal data class DiscoveredUsb(val key:String,val name:String,val permitted:B
         }
         if(!busy)TextButton(retry,Modifier.fillMaxWidth()){Text("Обновить список")}
         TextButton(close,Modifier.fillMaxWidth(),enabled=!busy){Text("Перейти в редактор")}
-        Text("USB · только чтение",style=MaterialTheme.typography.labelSmall)
+        Text("USB · PEQ / Gain",style=MaterialTheme.typography.labelSmall)
     }
 }
