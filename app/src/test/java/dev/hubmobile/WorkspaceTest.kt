@@ -62,4 +62,12 @@ class WorkspaceTest{
    val c=FrFormat.parseAutoEq("test","frequency,smoothed,raw,target\n100,50,60,99\n1000,50,70,99")
    assertEquals(60.0,c.at(100.0)!!,1e-9)
  }
+
+ @Test fun autoPreampHistoryCoalesces(){
+   val h=PeqHistory()
+   val a=NativePeq.defaults()
+   val b=a.copy(bands=a.bands.mapIndexed{i,v->if(i==0)Band(2,1000,1.0,1.0)else v},pre=-1.0)
+   val c=b.copy(bands=b.bands.mapIndexed{i,v->if(i==0)v.copy(g=2.0)else v},pre=-2.0)
+   h.record(a,b,1000);h.record(b,c,1100);assertEquals(a,h.undo(c))
+ }
 }

@@ -143,7 +143,7 @@ private data class FrTrace(val label:String,val points:List<FrPoint>,val color:C
 }
 
 private data class SavedPeq(val id:String,val name:String,val state:PeqState)
-@Composable internal fun PresetWorkspace(prefs:SharedPreferences,state:PeqState,busy:Boolean,load:(PeqState)->Unit,encode:(PeqState)->String,decode:(String)->PeqState){
+@Composable internal fun PresetWorkspace(prefs:SharedPreferences,state:PeqState,busy:Boolean,load:(PeqState)->Unit,decode:(String)->PeqState){
     val ctx=LocalContext.current;val scope=rememberCoroutineScope()
     var message by remember{mutableStateOf("")}
     var libraryReadable by remember{mutableStateOf(true)}
@@ -159,9 +159,9 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
     fun store(next:List<SavedPeq>){
         check(libraryReadable){"Библиотека недоступна для записи"}
         require(next.size<=100){"Не более 100 пресетов"}
-        val arr=JSONArray();next.forEach{arr.put(JSONObject().put("id",it.id).put("name",it.name).put("txt",PeqTextFormat.exportHub(it.state)))}
+        val arr=JSONArray();val validated=next.map{val txt=PeqTextFormat.exportHub(it.state);val parsed=PeqTextFormat.parse(txt,0.0);arr.put(JSONObject().put("id",it.id).put("name",it.name).put("txt",txt));it.copy(state=parsed)}
         check(prefs.edit().putString("preset_library_v2",arr.toString()).commit()){"Не удалось сохранить библиотеку"}
-        items=next.map{it.copy(state=PeqTextFormat.parse(PeqTextFormat.exportHub(it.state),0.0))}
+        items=validated
     }
     fun validate(s:PeqState):PeqState{require(s.bands.all{it.type==0||runCatching{NativeWrite.canonical(it)}.isSuccess}){"Неподдерживаемые параметры фильтра"};NativeWrite.plan(NativePeq.defaults(),s);return s}
     val importPreset=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
@@ -179,14 +179,10 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
             }catch(e:Exception){message=e.message?:"Ошибка импорта"}finally{io=false}
         }}
     }
-    val exportJson=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
-        val raw=exportData;if(uri!=null){io=true;scope.launch{try{withContext(Dispatchers.IO){ctx.writeLocal(uri,raw)};message="JSON сохранён"}catch(e:Exception){message=e.message?:"Ошибка экспорта"}finally{io=false}}}
-    }
     val exportText=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->
         val raw=exportData;if(uri!=null){io=true;scope.launch{try{withContext(Dispatchers.IO){ctx.writeLocal(uri,raw)};message="TXT сохранён"}catch(e:Exception){message=e.message?:"Ошибка экспорта"}finally{io=false}}}
     }
     fun fileName(name:String)=name.replace(Regex("[^\\p{L}\\p{N}._-]"),"_").take(60).ifBlank{"preset"}
-    fun json(name:String,s:PeqState){try{exportData=JSONObject().put("format","hub-mobile-peq-v1").put("name",name).put("state",JSONObject().put("bands",JSONObject(encode(s)).getJSONArray("bands"))).toString(2);exportJson.launch(fileName(name)+".json")}catch(e:Exception){message=e.message?:"Ошибка экспорта"}}
     fun text(name:String,s:PeqState){try{exportData=PeqTextFormat.exportHub(s);exportText.launch(fileName(name)+".txt")}catch(e:Exception){message=e.message?:"Ошибка экспорта"}}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp).padding(bottom=DockClearance),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("Пресеты",style=MaterialTheme.typography.titleLarge)

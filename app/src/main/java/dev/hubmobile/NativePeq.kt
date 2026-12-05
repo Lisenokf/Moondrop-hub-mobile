@@ -16,7 +16,7 @@ object NativePeq {
         if(coeffs.isEmpty())return 0.0
         fun at(f:Double)=coeffs.sumOf{db(it,f)}
         // Include DC/Nyquist and the entire audio range, not just individual filter gains.
-        val fs=(listOf(0.0,48000.0)+frequencies(bands)).sorted()
+        val fs=(listOf(0.0)+frequencies(bands)+(1..128).map{20000.0+28000.0*it/128}).distinct().sorted()
         var peak=0.0
         val values=fs.map{at(it)}
         for(i in fs.indices){

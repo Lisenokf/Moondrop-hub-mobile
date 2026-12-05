@@ -44,10 +44,19 @@ internal object OnlineFr {
         Provider("HypetheSonics · GRAS RA0045",emptyList(),"HypetheSonics/GRAS RA0045 in-ear"),
         Provider("HypetheSonics · B&K 5128",emptyList(),"HypetheSonics/Bruel & Kjaer 5128 in-ear"),
         Provider("Super* Review · AutoEq IEM",emptyList(),"Super Review/in-ear"),
-        Provider("Super* Review · AutoEq over-ear",emptyList(),"Super Review/over-ear")
+        Provider("Super* Review · AutoEq over-ear",emptyList(),"Super Review/over-ear"),
+        Provider("Crinacle · 711 · AutoEq архив",emptyList(),"crinacle/711 in-ear"),
+        Provider("Crinacle · B&K 4620 · AutoEq архив",emptyList(),"crinacle/Bruel & Kjaer 4620 in-ear"),
+        Provider("Crinacle · GRAS 43AG-7 · AutoEq архив",emptyList(),"crinacle/GRAS 43AG-7 over-ear"),
+        Provider("RTINGS · B&K 5128 IEM",emptyList(),"Rtings/Bruel & Kjaer 5128 in-ear"),
+        Provider("RTINGS · B&K 5128 over-ear",emptyList(),"Rtings/Bruel & Kjaer 5128 over-ear"),
+        Provider("RTINGS · HMS II.3 over-ear",emptyList(),"Rtings/HMS II.3 over-ear"),
+        Provider("RikudouGoku · AutoEq архив",emptyList(),"RikudouGoku/in-ear"),
+        Provider("Hi End Portable · AutoEq архив",emptyList(),"Hi End Portable/in-ear"),
+        Provider("Regan Cipher · AutoEq архив",emptyList(),"Regan Cipher/in-ear")
     )
     private val hosts=providers.flatMap{it.bases}.map{URL(it).host}.toSet()+ "raw.githubusercontent.com"
-    private const val autoBase="https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/targets/"
+    private const val autoBase="https://raw.githubusercontent.com/jaakkopasanen/AutoEq/7ae0f56d53074872b028649617a22bbb4232feb7/targets/"
     fun segment(s:String):String=Uri.encode(s)
     val seed=listOf(RemoteFr("Moondrop Chu 2","Super* Review · Squiglink",listOf(superBase+"Moondrop%20Chu%202%20L.txt",superBase+"Moondrop%20Chu%202%20R.txt")))
     val targets=listOf(
@@ -56,7 +65,21 @@ internal object OnlineFr {
         RemoteFr("AutoEq in-ear","AutoEq · IEM",listOf(autoBase+"AutoEq%20in-ear.csv"),true),
         RemoteFr("Harman over-ear 2018","AutoEq · Over-ear",listOf(autoBase+"Harman%20over-ear%202018.csv"),true),
         RemoteFr("Harman over-ear 2018 without bass","AutoEq · Over-ear",listOf(autoBase+"Harman%20over-ear%202018%20without%20bass.csv"),true),
-        RemoteFr("Super 22 Target","Super* Review · Squiglink",listOf(superBase+"Super%2022%20Target.txt"),true)
+        RemoteFr("Super 22 Target","Super* Review · Squiglink",listOf(superBase+"Super%2022%20Target.txt",superBase+"targets/Super%2022%20Target.txt"),true),
+        RemoteFr("HBB Target","Hawaii Bad Boy · Squiglink (live)",listOf("https://hbb.squig.link/data/HBB%20Target.txt","https://hbb.squig.link/data/targets/HBB%20Target.txt"),true),
+        RemoteFr("HBB Target","Squiglink lab · архивная копия",listOf("https://raw.githubusercontent.com/HarutoHiroki/lab/b0418008ae55b470de73941497ffea2e7e1693d4/data/targets/HBB%20Target.txt"),true),
+        RemoteFr("Oratory1990 in-ear","AutoEq · Oratory1990",listOf(autoBase+"oratory1990%20in-ear.csv"),true),
+        RemoteFr("Oratory1990 in-ear without bass","AutoEq · Oratory1990",listOf(autoBase+"oratory1990%20in-ear%20without%20bass.csv"),true),
+        RemoteFr("Oratory1990 optimum hifi over-ear","AutoEq · Oratory1990",listOf(autoBase+"oratory1990%20optimum%20hifi%20over-ear.csv"),true),
+        RemoteFr("Harman IE 2016","AutoEq · Target",listOf(autoBase+"Harman%20in-ear%202016.csv"),true),
+        RemoteFr("Harman IE 2017-1","AutoEq · Target",listOf(autoBase+"Harman%20in-ear%202017-1.csv"),true),
+        RemoteFr("Harman IE 2017-2","AutoEq · Target",listOf(autoBase+"Harman%20in-ear%202017-2.csv"),true),
+        RemoteFr("Diffuse field · GRAS KEMAR","AutoEq · Target",listOf(autoBase+"Diffuse%20field%20GRAS%20KEMAR.csv"),true),
+        RemoteFr("Diffuse field · B&K 5128","AutoEq · Target",listOf(autoBase+"Diffuse%20field%205128.csv"),true),
+        RemoteFr("Diffuse field 5128 −1 dB/oct","AutoEq · Target",listOf(autoBase+"Diffuse%20field%205128%20-1dB%20per%20octave.csv"),true),
+        RemoteFr("JM-1 with Harman filters","AutoEq · Target",listOf(autoBase+"JM-1%20with%20Harman%20filters.csv"),true),
+        RemoteFr("JM-1 with Harman treble filter","AutoEq · Target",listOf(autoBase+"JM-1%20with%20Harman%20treble%20filter.csv"),true),
+        RemoteFr("LMG 5128 0.6","AutoEq · Target",listOf(autoBase+"LMG%205128%200.6.csv"),true)
     )
     private fun get(address:String):String {
         val url=URL(address)
@@ -84,7 +107,7 @@ internal object OnlineFr {
     fun catalog(provider:Provider,localIndex:String?=null):List<RemoteFr> {
         provider.indexKey?.let{key->
             val names=JSONObject(requireNotNull(localIndex)).getJSONArray(key)
-            val base="https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/"+key.split("/").joinToString("/"){segment(it)}+"/"
+            val base="https://raw.githubusercontent.com/jaakkopasanen/AutoEq/7ae0f56d53074872b028649617a22bbb4232feb7/results/"+key.split("/").joinToString("/"){segment(it)}+"/"
             return (0 until names.length()).map{i->val name=names.getString(i);RemoteFr(name,provider.name,listOf(base+segment(name)+"/"+segment(name)+".csv"),autoEqCsv=true)}
         }
         var last:Exception?=null
@@ -126,13 +149,16 @@ internal object OnlineFr {
     fun download(entry:RemoteFr):FrCurve {
         if(entry.autoEqCsv)return FrFormat.parseAutoEq((entry.label+" · "+entry.provider).take(120),get(entry.files.single()))
         fun fetch(address:String)=try{FrFormat.parse(entry.label,get(address))}catch(e:MissingFile){null}
-        val channels=if(entry.target)entry.files.mapNotNull{fetch(it)} else {
+        val channels=if(entry.target){
+            // Candidate paths identify the same target, never average two versions.
+            listOfNotNull(entry.files.firstNotNullOfOrNull{fetch(it)})
+        }else {
             val stereo=entry.files.take(2).mapNotNull{fetch(it)}
             if(stereo.isNotEmpty())stereo else entry.files.drop(2).mapNotNull{fetch(it)}
         }
         require(channels.isNotEmpty()){"Измерение не найдено. Возможно, используются отдельные замеры L1/R1."}
         if(channels.size==1){
-            val suffix=if(entry.target)"" else " · один канал"
+            val suffix=if(entry.target)"" else " · один файл"
             return FrCurve((entry.label+" · "+entry.provider+suffix).take(120),channels.first().points)
         }
         val lo=channels.maxOf{it.low};val hi=channels.minOf{it.high}
@@ -211,7 +237,7 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                             working=true;message="Загрузка "+entry.label
                             scope.launch{
                                 try{val c=withContext(Dispatchers.IO){OnlineFr.download(entry)};selected(c)}
-                                catch(e:CancellationException){throw e}catch(e:Exception){message=e.message?:"Ошибка скачивания"}finally{working=false}
+                                catch(e:CancellationException){throw e}catch(e:Exception){message=(e.message?:"Ошибка скачивания")+(if(entry.provider.startsWith("Crinacle")&&!entry.autoEqCsv)". Выбери Crinacle · 711 · AutoEq архив." else if(entry.provider.contains("(live)"))". Доступна отдельная архивная копия HBB." else "")}finally{working=false}
                             }
                         },enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text(entry.label);Text(entry.provider,style=MaterialTheme.typography.labelSmall)}}
                     }

@@ -1,3 +1,7 @@
+# Build 19 follow-up
+
+Additional public AutoEq catalogs: Crinacle (archived, not live), RTINGS and other authors; files are pinned to an upstream revision. HBB live target tries documented legacy locations, and a separately labeled public Squiglink lab snapshot is available. Additional verified AutoEq target filenames include Oratory1990, Harman IE 2016/2017, diffuse field, JM-1 and LMG. Target candidates are tried sequentially, not averaged. HTTP 403 is not bypassed. All live network paths still need device verification. Preset library validates rounded TXT before committing; undo grouping includes calculated preamp changes.
+
 # v0.15 Native — Build 19: preset curves, calculated preamp, source reliability
 
 Presets now use the Hub eight-line TXT payload internally and externally. Legacy JSON library is read without altering its old storage; next library write migrates to v2 TXT. Global remains current on load, preamp is calculated from combined digital EQ (whole-dB conservative attenuation, independent of global); raw hardware preamp remains in readback and internal recovery snapshots. No automatic hardware write on startup/import. Mini plots show relative PEQ only. FR parser tolerates bounded trailing text, rejects text inside numerical table. Public AutoEq raw-column CSV sources added, kept by author/rig; access-denied Crinacle not bypassed. Runtime validation still needed.

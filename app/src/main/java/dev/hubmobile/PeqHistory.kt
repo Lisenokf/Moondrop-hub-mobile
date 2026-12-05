@@ -12,9 +12,9 @@ class PeqHistory(private val limit:Int=60){
         if(before==after)return
         val changed=before.bands.indices.filter{before.bands[it]!=after.bands[it]}
         val key=when{
-            changed.size==1&&before.pre==after.pre&&before.global==after.global->"band"+changed.first()
+            changed.size==1&&before.global==after.global->"band"+changed.first()
             changed.isEmpty()&&before.pre!=after.pre&&before.global==after.global->"pre"
-            changed.isEmpty()&&before.global!=after.global&&before.pre==after.pre->"global"
+            changed.isEmpty()&&before.global!=after.global->"global"
             else->null
         }
         if(key==null||key!=lastKey||time-lastTime>=650||undo.isEmpty()){
