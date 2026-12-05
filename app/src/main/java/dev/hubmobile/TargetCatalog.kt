@@ -6,7 +6,7 @@ internal object TargetCatalog {
     private val files=Regex("""\bfiles\s*:\s*\[([^\]]*)\]""")
     private val quoted=Regex("""["']([^"'\r\n\\]{1,160})["']""")
     private val generated=Regex("""(?i)^(auto[\s_-]*eq(?:\s+target)?|equalized|eq result|custom|uploaded|upload|flat)$""")
-    fun allowed(name:String)=name.isNotBlank()&&name.length<=160&&name.none{it=='/'||it=='\\'||it.isISOControl()}&&name!="."&&name!=".."&&!generated.matches(name.trim())
+    fun allowed(name:String)=name.isNotBlank()&&name.length<=160&&name.none{it=='/'||it=='\\'||it.isISOControl()}&&name!="."&&name!=".."&&!generated.matches(name.trim())&&!name.trim().startsWith("∆")&&!name.trim().startsWith("Δ")&&!name.contains("Delta",ignoreCase=true)&&!name.startsWith("Custom Tilt",ignoreCase=true)
     fun names(script:String):List<String>{
         val match=assignment.find(script)?:return emptyList()
         val start=match.range.last

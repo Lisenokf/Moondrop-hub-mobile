@@ -80,4 +80,13 @@ class WorkspaceTest{
    val c=FrFormat.parseAutoEq("target","frequency,raw,target\n100,60,99\n1000,70,88","target")
    assertEquals(99.0,c.at(100.0)!!,1e-9)
  }
+
+ @Test fun excludesDerivedTargetPlaceholders(){
+   assertFalse(TargetCatalog.allowed("AutoEQ"))
+   assertFalse(TargetCatalog.allowed("PopAvg-DF (JM-1 Delta)"))
+   assertFalse(TargetCatalog.allowed("∆ 5128DF"))
+   assertFalse(TargetCatalog.allowed("Custom Tilt"))
+   assertTrue(TargetCatalog.allowed("IEF Preference 2025"))
+   assertTrue(TargetCatalog.allowed("AutoEq in-ear"))
+ }
 }

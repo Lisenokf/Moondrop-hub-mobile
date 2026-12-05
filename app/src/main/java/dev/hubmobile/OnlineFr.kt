@@ -25,14 +25,14 @@ import java.net.URL
 import java.io.ByteArrayOutputStream
 import kotlin.math.*
 
-internal data class RemoteFr(val label:String,val provider:String,val files:List<String>,val target:Boolean=false,val autoEqCsv:Boolean=false,val archiveTarget:Boolean=false)
+internal data class RemoteFr(val label:String,val provider:String,val files:List<String>,val target:Boolean=false,val autoEqCsv:Boolean=false,val browserPage:String?=null,val modelOnly:Boolean=false)
 internal object OnlineFr {
     private const val superBase="https://squig.link/data/"
     const val crinaclePage="https://graph.hangout.audio/iem/711/"
     data class Provider(val name:String,val bases:List<String>,val indexKey:String?=null)
-    val providers=listOf(
+    private val catalogProviders=listOf(
         Provider("Super* Review · Squiglink",listOf(superBase)),
-        Provider("Crinacle · IEC 60318-4 (711)",listOf(crinaclePage+"data/",crinaclePage)),
+        Provider("Crinacle · индекс моделей (без FR)",emptyList(),"crinacle-models"),
         Provider("Hawaii Bad Boy · Squiglink",listOf("https://hbb.squig.link/data/")),
         Provider("Precogvision · Squiglink",listOf("https://precog.squig.link/data/")),
         Provider("RikudouGoku · Squiglink",listOf("https://rg.squig.link/data/")),
@@ -47,87 +47,147 @@ internal object OnlineFr {
         Provider("HypetheSonics · B&K 5128",emptyList(),"HypetheSonics/Bruel & Kjaer 5128 in-ear"),
         Provider("Super* Review · AutoEq IEM",emptyList(),"Super Review/in-ear"),
         Provider("Super* Review · AutoEq over-ear",emptyList(),"Super Review/over-ear"),
-        Provider("Crinacle · 711 · AutoEq архив",emptyList(),"crinacle/711 in-ear"),
-        Provider("Crinacle · B&K 4620 · AutoEq архив",emptyList(),"crinacle/Bruel & Kjaer 4620 in-ear"),
-        Provider("Crinacle · GRAS 43AG-7 · AutoEq архив",emptyList(),"crinacle/GRAS 43AG-7 over-ear"),
         Provider("RTINGS · B&K 5128 IEM",emptyList(),"Rtings/Bruel & Kjaer 5128 in-ear"),
         Provider("RTINGS · B&K 5128 over-ear",emptyList(),"Rtings/Bruel & Kjaer 5128 over-ear"),
         Provider("RTINGS · HMS II.3 over-ear",emptyList(),"Rtings/HMS II.3 over-ear"),
-        Provider("RikudouGoku · AutoEq архив",emptyList(),"RikudouGoku/in-ear"),
-        Provider("Hi End Portable · AutoEq архив",emptyList(),"Hi End Portable/in-ear"),
-        Provider("Regan Cipher · AutoEq архив",emptyList(),"Regan Cipher/in-ear")
+        Provider("RikudouGoku · AutoEq",emptyList(),"RikudouGoku/in-ear"),
+        Provider("Hi End Portable · AutoEq",emptyList(),"Hi End Portable/in-ear"),
+        Provider("Regan Cipher · AutoEq",emptyList(),"Regan Cipher/in-ear")
     )
-    private val hosts=providers.flatMap{it.bases}.map{URL(it).host}.toSet()+ "raw.githubusercontent.com"
+    val allPublic=Provider("Все публичные измерения",emptyList(),"all-public")
+    val providers=listOf(allPublic)+catalogProviders.filterNot{it.name in listOf("Super* Review · AutoEq IEM","RikudouGoku · AutoEq","Hi End Portable · AutoEq","Regan Cipher · AutoEq")}
+    private val liveCrinacle=Provider("Crinacle · 711",listOf(crinaclePage+"data/"))
+    private val liveCrinacle5128=Provider("Crinacle · B&K 5128",listOf("https://graph.hangout.audio/iem/5128/data/"))
+    private val moreTargetSources=listOf(Provider("Earphones Archive · 5128",listOf("https://earphonesarchive.squig.link/data/")),Provider("Rollo · 711",listOf("https://therollo9.squig.link/data/")),Provider("AudioAmigo · Squiglink",listOf("https://audioamigo.squig.link/data/")))
+    private val hosts=(catalogProviders+listOf(liveCrinacle,liveCrinacle5128)+moreTargetSources).flatMap{it.bases}.map{URL(it).host}.toSet()+ "raw.githubusercontent.com"
     private const val autoBase="https://raw.githubusercontent.com/jaakkopasanen/AutoEq/7ae0f56d53074872b028649617a22bbb4232feb7/targets/"
     fun segment(s:String):String=Uri.encode(s)
+    private val superProvider=catalogProviders.first()
     val seed=listOf(RemoteFr("Moondrop Chu 2","Super* Review · Squiglink",listOf(superBase+"Moondrop%20Chu%202%20L.txt",superBase+"Moondrop%20Chu%202%20R.txt")))
-    val targets=listOf(
-        RemoteFr("Harman in-ear 2019","AutoEq · IEM",listOf(autoBase+"Harman%20in-ear%202019.csv"),true),
-        RemoteFr("Harman in-ear 2019 without bass","AutoEq · IEM",listOf(autoBase+"Harman%20in-ear%202019%20without%20bass.csv"),true),
-        RemoteFr("AutoEq in-ear","AutoEq · IEM",listOf(autoBase+"AutoEq%20in-ear.csv"),true),
-        RemoteFr("Harman over-ear 2018","AutoEq · Over-ear",listOf(autoBase+"Harman%20over-ear%202018.csv"),true),
-        RemoteFr("Harman over-ear 2018 without bass","AutoEq · Over-ear",listOf(autoBase+"Harman%20over-ear%202018%20without%20bass.csv"),true),
-        RemoteFr("Super 22 Target","Super* Review · Squiglink",listOf(superBase+"Super%2022%20Target.txt",superBase+"targets/Super%2022%20Target.txt"),true),
-        RemoteFr("HBB Target","Hawaii Bad Boy · Squiglink (live)",listOf("https://hbb.squig.link/data/HBB%20Target.txt","https://hbb.squig.link/data/targets/HBB%20Target.txt"),true),
-        RemoteFr("HBB Target","Squiglink lab · архивная копия",listOf("https://raw.githubusercontent.com/HarutoHiroki/lab/b0418008ae55b470de73941497ffea2e7e1693d4/data/targets/HBB%20Target.txt"),true),
-        RemoteFr("Oratory1990 in-ear","AutoEq · Oratory1990",listOf(autoBase+"oratory1990%20in-ear.csv"),true),
-        RemoteFr("Oratory1990 in-ear without bass","AutoEq · Oratory1990",listOf(autoBase+"oratory1990%20in-ear%20without%20bass.csv"),true),
-        RemoteFr("Oratory1990 optimum hifi over-ear","AutoEq · Oratory1990",listOf(autoBase+"oratory1990%20optimum%20hifi%20over-ear.csv"),true),
-        RemoteFr("Harman IE 2016","AutoEq · Target",listOf(autoBase+"Harman%20in-ear%202016.csv"),true),
-        RemoteFr("Harman IE 2017-1","AutoEq · Target",listOf(autoBase+"Harman%20in-ear%202017-1.csv"),true),
-        RemoteFr("Harman IE 2017-2","AutoEq · Target",listOf(autoBase+"Harman%20in-ear%202017-2.csv"),true),
-        RemoteFr("Diffuse field · GRAS KEMAR","AutoEq · Target",listOf(autoBase+"Diffuse%20field%20GRAS%20KEMAR.csv"),true),
-        RemoteFr("Diffuse field · B&K 5128","AutoEq · Target",listOf(autoBase+"Diffuse%20field%205128.csv"),true),
-        RemoteFr("Diffuse field 5128 −1 dB/oct","AutoEq · Target",listOf(autoBase+"Diffuse%20field%205128%20-1dB%20per%20octave.csv"),true),
-        RemoteFr("JM-1 with Harman filters","AutoEq · Target",listOf(autoBase+"JM-1%20with%20Harman%20filters.csv"),true),
-        RemoteFr("JM-1 with Harman treble filter","AutoEq · Target",listOf(autoBase+"JM-1%20with%20Harman%20treble%20filter.csv"),true),
-        RemoteFr("LMG 5128 0.6","AutoEq · Target",listOf(autoBase+"LMG%205128%200.6.csv"),true)
+    private val targetNames=listOf(
+        "AutoEq in-ear",
+        "Diffuse field 5128 -1dB per octave",
+        "Diffuse field 5128",
+        "Diffuse field GRAS KEMAR",
+        "Diffuse field ISO 11904-1",
+        "HMS II.3 AutoEq in-ear",
+        "HMS II.3 Harman in-ear 2019 without bass",
+        "HMS II.3 Harman over-ear 2018 without bass",
+        "Harman in-ear 2016 without bass",
+        "Harman in-ear 2016",
+        "Harman in-ear 2017-1 without bass",
+        "Harman in-ear 2017-1",
+        "Harman in-ear 2017-2 without bass",
+        "Harman in-ear 2017-2",
+        "Harman in-ear 2019 without bass",
+        "Harman in-ear 2019",
+        "Harman loudspeaker in-room flat 2013",
+        "Harman over-ear 2013 without bass",
+        "Harman over-ear 2013",
+        "Harman over-ear 2015 without bass",
+        "Harman over-ear 2015",
+        "Harman over-ear 2018 without bass",
+        "Harman over-ear 2018",
+        "Headphone.com Legacy AutoEq in-ear",
+        "Headphone.com Legacy Harman in-ear 2019 without bass",
+        "Headphone.com Legacy Harman in-ear 2019",
+        "Headphone.com Legacy Harman over-ear 2018 without bass",
+        "Headphone.com Legacy Harman over-ear 2018",
+        "Headphone.com Legacy SBAF-Serious",
+        "Headphone.com Legacy original",
+        "Innerfidelity 2016",
+        "Innerfidelity 2017",
+        "Innerfidelity AutoEq in-ear",
+        "Innerfidelity Harman in-ear 2019 without bass",
+        "Innerfidelity Harman in-ear 2019",
+        "Innerfidelity Harman over-ear 2018 without bass",
+        "Innerfidelity Harman over-ear 2018",
+        "Innerfidelity SBAF Serious",
+        "JM-1 with Harman filters",
+        "JM-1 with Harman treble filter",
+        "LMG 5128 0.6 without bass",
+        "LMG 5128 0.6",
+        "Rtings AutoEq in-ear",
+        "Rtings Harman in-ear 2019 without bass",
+        "Rtings Harman in-ear 2019",
+        "Rtings Harman over-ear 2018 without bass",
+        "Rtings Harman over-ear 2018",
+        "Rtings SBAF-Serious",
+        "Rtings in-ear origianl with bass",
+        "Rtings orginal average",
+        "Rtings original with bass",
+        "Rtings original",
+        "crinacle EARS + 711 Harman over-ear 2018 without bass",
+        "crinacle EARS + 711 Harman over-ear 2018",
+        "oratory1990 in-ear without bass",
+        "oratory1990 in-ear",
+        "oratory1990 optimum hifi over-ear"
     )
-    val commonProvider=Provider("Общие таргеты / AutoEq",emptyList())
-    val targetProviders get()=listOf(commonProvider)+providers
-    private fun liveTarget(name:String,p:Provider):RemoteFr{
+    val targets:List<RemoteFr> get()=targetNames.map{RemoteFr(it,"AutoEq · опубликованный таргет",listOf(autoBase+segment(it)+".csv"),true)}
+    val commonProvider=Provider("Все опубликованные таргеты / AutoEq",emptyList())
+    val targetProviders get()=listOf(commonProvider,liveCrinacle,liveCrinacle5128)+providers.filter{it!=allPublic&&it.indexKey!="crinacle-models"}+moreTargetSources
+    private fun page(p:Provider)=p.bases.firstOrNull()?.removeSuffix("data/")
+    fun browserPage(p:Provider)=if(p.indexKey=="crinacle-models")crinaclePage else page(p)
+    private fun liveTarget(name:String,p:Provider,browserOnly:Boolean=false):RemoteFr{
         val label=name.removeSuffix(" Target")
         val file=segment(label+" Target.txt")
-        return RemoteFr(label,p.name,p.bases.flatMap{base->listOf(base+file,base+"targets/"+file)}.distinct(),true)
+        return RemoteFr(label,p.name,if(browserOnly)emptyList()else p.bases.flatMap{base->listOf(base+file,base+"targets/"+file)}.distinct(),true,browserPage=page(p))
     }
-    fun targetCatalog(p:Provider,index:String?):List<RemoteFr>{
+    private fun knownNames(p:Provider):List<String> = when {
+        p==liveCrinacle -> listOf("IEF Neutral 2020","IEF Neutral 2023","IEF Preference 2025","Harman IE 2019 v2","Harman IE 2019","Harman IE 2017","Harman IE 2016","Diffuse Field","Etymotic","Free Field","Innerfidelity ID","Rtings")
+        p==liveCrinacle5128 -> listOf("PopAvg-DF (JM-1)","PopAvg-DF (Headphones.com)","IEF Preference 2025 (B&K 5128)","Harman 2025 MoA Average","Harman IE 2019 (B&K 5128)","SoundGuys","LMG 0.6")
+        p.name.startsWith("Hawaii") -> listOf("Bad Guy 2022","Crinacle 2023 Adjusted","Super 2022 Adjusted","Bad Guy","IEF Comp")
+        p.name.startsWith("Super*") -> listOf("Super 22","Harman IE 2019")
+        p.name.startsWith("Precog") -> listOf("Harman 2019 IEM")
+        p.name.startsWith("Avishai") -> listOf("Harman IE 2019v2","Harman IE 2017v2","Rtings","Sonarworks","IEF Neutral 2023","Etymotic","HBB","Super Review 22","Timmy")
+        p.name.startsWith("Regan") -> listOf("Harman 2019 IE v2","Harman 2018 OE","Diffuse Field","Etymotic","Free Field","Innerfidelity ID","Rtings","Sonarworks","Antdroid","Bad Guy","Banbeucmas","Crinacle","Precogvision","Super Review")
+        p.name.startsWith("Hi End") -> listOf("Harman","Diffuse Field","Etymotic","Free Field","Innerfidelity ID","Rtings","Sonarworks","Antdroid","Bad Guy","Banbeucmas","Crinacle","Precogvision","Super Review")
+        p.name.startsWith("Rollo") -> listOf("IEF Neutral 2023","IEF Preference 2025","IEF Neutral","Antdroid","HBB","Banbeucmas","Precogvision","Super 22","Timmy","VSG","Harman IE 2016","Harman IE 2017v1","Harman IE 2017v2","Harman IE 2019v2","USound1V1","USound1V1 Flat Bass","Tork V5","RTings","Sonarworks","VDSF")
+        p.name.startsWith("Earphones Archive") -> listOf("5128 DF","JM-1 (5128)","Headphones.com IEM DF","Harman 2025 MoA Average")
+        p.name.startsWith("AudioAmigo") -> listOf("JM-1","Audio Amigo 2025 v02","Harman")
+        p.name.startsWith("Bedrock") -> listOf("Harman")
+        else -> emptyList()
+    }
+    // Preserve the actual target provider. Compatibility suggestions are not the
+    // selected reviewer's own target, and are not guarantees of rig equivalence.
+    fun publishedFor(p:Provider):List<RemoteFr>{
         if(p==commonProvider)return targets
-        if(p.indexKey!=null){
-            // Preserve author/rig attribution: archived target is the reference used in
-            // that AutoEq result, NOT necessarily the measurement author's own tuning.
-            val reference=catalog(p,index).map{it.copy(label=it.label+" · reference",target=true,archiveTarget=true,provider=p.name+" · AutoEq reference")}
-            val named=when{
-                p.name.startsWith("Oratory") -> targets.filter{it.provider=="AutoEq · Oratory1990"}
-                p.name.startsWith("Super*") -> targets.filter{it.label=="Super 22 Target"}
-                else -> emptyList()
+        val name=p.name
+        val key=p.indexKey.orEmpty()
+        return targets.filter{entry->
+            val label=entry.label
+            when{
+                name.startsWith("Oratory") -> label.startsWith("oratory1990",true)||(if(key.endsWith("over-ear"))label.startsWith("Harman over-ear")else label.startsWith("Harman in-ear")||label=="AutoEq in-ear")
+                name.startsWith("RTINGS") -> label.startsWith("Rtings",true)||(if(key.contains("5128"))label.contains("5128")||label.startsWith("JM-1")else label.startsWith("HMS II.3"))
+                key.contains("5128")||p==liveCrinacle5128||name.startsWith("Earphones Archive") -> label.contains("5128")||label.startsWith("JM-1")
+                key.endsWith("over-ear") -> label.startsWith("Harman over-ear")||label.contains("GRAS KEMAR")
+                else -> label.startsWith("Harman in-ear")||label=="AutoEq in-ear"||label.startsWith("oratory1990 in-ear")
             }
-            return named+reference
         }
-        // The current Hangout graph page is public. Do not blanket-block this
-        // provider; use the same public-config discovery as other live providers.
-        // An actual access refusal or explicit restriction still stops discovery.
-        val known=when{
-            p.name.startsWith("Hawaii") -> listOf("Bad Guy 2022","Crinacle 2023 Adjusted","Super 2022 Adjusted","Bad Guy","MRS","IEF","Timmy","Antdroid","RikudouGoku","Diffuse Field","Etymotic","Free Field","Precog","Redeyes")
-            p.name.startsWith("Crinacle") -> listOf("IEF Neutral 2020","IEF Preference 2025","Harman IE 2019 v2")
-            p==providers.first() -> listOf("Super 22")
-            else -> emptyList()
-        }
-        val names=mutableListOf<String>()
+    }
+    fun initialTargets(p:Provider):List<RemoteFr>{
+        if(p==commonProvider)return targets
+        val known=knownNames(p).filter{TargetCatalog.allowed(it)}.map{liveTarget(it,p,p==liveCrinacle||p==liveCrinacle5128)}
+        return known+publishedFor(p)
+    }
+    data class TargetResult(val entries:List<RemoteFr>,val notice:String)
+    fun targetCatalog(p:Provider):TargetResult{
+        if(p==commonProvider||p.bases.isEmpty())return TargetResult(initialTargets(p),"Опубликованные числовые кривые AutoEq; учитывай измерительный стенд.")
+        if(p==liveCrinacle||p==liveCrinacle5128)return TargetResult(initialTargets(p),"Таргеты Crinacle: открытие сайта, разрешённый экспорт и импорт файла. Общие таргеты скачиваются напрямую.")
+        val found=mutableListOf<String>();var restricted=false
         for(root in p.bases.map{it.removeSuffix("data/")}.distinct()){
             for(config in listOf(root+"config.js",root+"assets/js/config.js")){
                 try{
                     val script=get(config)
-                    if(Regex("""(?i)\bdisallow_target\s*=\s*true\b""").containsMatchIn(script))
-                        throw AccessDenied()
-                    val found=TargetCatalog.names(script)
-                    if(found.isNotEmpty()){names.addAll(found);break}
-                }catch(e:AccessDenied){throw e}catch(_:Exception){}
+                    if(Regex("""(?i)\bdisallow_target\s*=\s*true\b""").containsMatchIn(script)){restricted=true;break}
+                    found.addAll(TargetCatalog.names(script))
+                    if(found.isNotEmpty())break
+                }catch(_:Exception){/* metadata failure is independent of the target files */}
             }
-            if(names.isNotEmpty())break
+            if(restricted||found.isNotEmpty())break
         }
-        val result=(names+known).distinct().filter{TargetCatalog.allowed(it)}.map{liveTarget(it,p)}
-        require(result.isNotEmpty()){"Публичный список таргетов не найден. Доступен импорт файла или общий каталог."}
-        return result
+        val direct=(found+knownNames(p)).map{it.removeSuffix(" Target")}.distinct().filter{TargetCatalog.allowed(it)}.map{liveTarget(it,p,restricted)}
+        return TargetResult(direct+publishedFor(p),if(restricted)"Источник ограничивает прямую загрузку. Доступны его названия и общие числовые таргеты." else if(found.isEmpty())"Список сайта недоступен. Показаны известные таргеты и опубликованные кривые AutoEq." else "Таргеты сайта: "+direct.size+"; дополнительные кривые AutoEq: "+publishedFor(p).size)
     }
     private fun get(address:String):String {
         val url=URL(address)
@@ -153,6 +213,8 @@ internal object OnlineFr {
     private class AccessDenied:Exception("HTTP 403 · отказ в прямом доступе к файлу. Сайт при этом может открываться в браузере.")
     /** Legacy Squiglink public directory. Keep source/rig identity visible. */
     fun catalog(provider:Provider,localIndex:String?=null):List<RemoteFr> {
+        if(provider==allPublic)return catalogProviders.filter{it.indexKey!=null&&it.indexKey!="crinacle-models"}.flatMap{catalog(it,localIndex)}.distinctBy{it.files}.sortedBy{it.label.lowercase()}
+        if(provider.indexKey=="crinacle-models"){val names=JSONObject(requireNotNull(localIndex)).getJSONArray("crinacle-models");return (0 until names.length()).map{i->RemoteFr(names.getString(i),"Crinacle · индекс, не измерение",emptyList(),modelOnly=true)}}
         provider.indexKey?.let{key->
             val names=JSONObject(requireNotNull(localIndex)).getJSONArray(key)
             val base="https://raw.githubusercontent.com/jaakkopasanen/AutoEq/7ae0f56d53074872b028649617a22bbb4232feb7/results/"+key.split("/").joinToString("/"){segment(it)}+"/"
@@ -192,10 +254,11 @@ internal object OnlineFr {
             if(out.size>=12000)break
         }
         require(out.isNotEmpty()){"Каталог пуст"}
-        return ((if(provider==providers.first())seed else emptyList())+out).distinctBy{it.files.take(2)}.sortedBy{it.label.lowercase()}
+        return ((if(provider==superProvider)seed else emptyList())+out).distinctBy{it.files.take(2)}.sortedBy{it.label.lowercase()}
     }
     fun download(entry:RemoteFr):FrCurve {
-        if(entry.autoEqCsv)return FrFormat.parseAutoEq((entry.label+" · "+entry.provider).take(120),get(entry.files.single()),if(entry.archiveTarget)"target" else "raw")
+        require(!entry.modelOnly&&entry.files.isNotEmpty()){"Нет числового файла. Используй разрешённый экспорт."}
+        if(entry.autoEqCsv)return FrFormat.parseAutoEq((entry.label+" · "+entry.provider).take(120),get(entry.files.single()),"raw")
         fun fetch(address:String)=try{FrFormat.parse(entry.label,get(address))}catch(e:MissingFile){null}
         val channels=if(entry.target){
             // Candidate paths identify the same target, never average two versions.
@@ -234,7 +297,7 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
     val availableProviders=if(target)OnlineFr.targetProviders else OnlineFr.providers
     var provider by remember(target){mutableStateOf(availableProviders.first())}
     var providerMenu by remember{mutableStateOf(false)}
-    var online by remember(target){mutableStateOf(if(target)OnlineFr.targets else OnlineFr.seed)}
+    var online by remember(target){mutableStateOf(if(target)OnlineFr.targets else emptyList())}
     var query by remember{mutableStateOf("")}
     var working by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
@@ -244,7 +307,15 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
         if(working)return
         catalogAttempted=true;working=true;message="Загрузка каталога…"
         scope.launch{
-            try{online=withContext(Dispatchers.IO){val index=if(provider.indexKey!=null)ctx.assets.open("fr_provider_index.json").bufferedReader().use{it.readText()}else null;if(target)OnlineFr.targetCatalog(provider,index)else OnlineFr.catalog(provider,index)};message=(if(target)"Таргетов / вариантов: " else "Моделей / вариантов: ")+online.size}
+            try{
+                if(target){
+                    val result=withContext(Dispatchers.IO){OnlineFr.targetCatalog(provider)}
+                    online=result.entries;message=result.notice
+                }else{
+                    online=withContext(Dispatchers.IO){val index=if(provider.indexKey!=null)ctx.assets.open("fr_provider_index.json").bufferedReader().use{it.readText()}else null;OnlineFr.catalog(provider,index)}
+                    message=if(provider.indexKey=="crinacle-models")"Индекс моделей: "+online.size+". Нажми модель, чтобы найти измерение других авторов." else "Моделей / вариантов: "+online.size
+                }
+            }
             catch(e:CancellationException){throw e}catch(e:Exception){message="Каталог недоступен: "+(e.message?:"ошибка сети")+". Попробуй другой источник или импорт файла."}finally{working=false}
         }
     }
@@ -269,17 +340,17 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                     DropdownMenu(providerMenu,{providerMenu=false}){
                         availableProviders.forEach{p->DropdownMenuItem(text={Text(p.name)},onClick={
                             providerMenu=false
-                            if(provider!=p){provider=p;online=if(target&&p==OnlineFr.commonProvider)OnlineFr.targets else if(!target&&p==OnlineFr.providers.first())OnlineFr.seed else emptyList();catalogAttempted=false;message=""}
+                            if(provider!=p){provider=p;online=if(target)OnlineFr.initialTargets(p)else emptyList();catalogAttempted=false;message=""}
                         })}
                     }
                 }
                 OutlinedButton({refresh()},enabled=!working){Text("Обновить каталог")}
-                if(provider.name.startsWith("Crinacle")&&provider.indexKey==null){
-                    TextButton({try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(OnlineFr.crinaclePage)))}catch(e:Exception){message="Не удалось открыть браузер"}},enabled=!working){Text("Открыть Crinacle 711 в браузере")}
-                    Text("Прямые файлы и страница графика могут иметь разный доступ. При отказе доступен архив AutoEq или импорт разрешённого файла.",style=MaterialTheme.typography.labelSmall)
+                OnlineFr.browserPage(provider)?.let{url->
+                    TextButton({try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){message="Не удалось открыть браузер"}},enabled=!working){Text("Открыть сайт источника")}
                 }
+                TextButton({launcher.launch(arrayOf("*/*"))},enabled=!working){Text("Импорт скачанного TXT / CSV / TSV")}
             }
-            if(onlineTab&&target)Text("Выбирай таргет под измерительный стенд. AutoEq reference — опора архивного расчёта, а не обязательно авторский таргет.",style=MaterialTheme.typography.labelSmall)
+            if(onlineTab&&target)Text("Авторские таргеты и общие опубликованные кривые разделены. Учитывай стенд. Если доступен только экспорт на сайте, загрузи файл и импортируй его.",style=MaterialTheme.typography.labelSmall)
             if(working)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.labelSmall)
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=300.dp)){
@@ -287,12 +358,19 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                     val visible=online.filter{(it.label+" "+it.provider).contains(query,true)}
                     items(visible.take(120)){entry->
                         TextButton(onClick={
+                            if(entry.modelOnly){
+                                query=entry.label;provider=OnlineFr.allPublic;online=emptyList();catalogAttempted=false;message="Поиск модели у других авторов"
+                            }else if(entry.files.isEmpty()){
+                                val url=entry.browserPage
+                                if(url!=null)try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)));message="Экспортируй "+entry.label+" на сайте, затем импортируй файл."}catch(e:Exception){message="Не удалось открыть браузер"}
+                            }else{
                             working=true;message="Загрузка "+entry.label
                             scope.launch{
                                 try{val c=withContext(Dispatchers.IO){OnlineFr.download(entry)};selected(c)}
-                                catch(e:CancellationException){throw e}catch(e:Exception){message=(e.message?:"Ошибка скачивания")+(if(entry.provider.startsWith("Crinacle")&&!entry.autoEqCsv)". Выбери Crinacle · 711 · AutoEq архив." else if(entry.provider.contains("(live)"))". Доступна отдельная архивная копия HBB." else "")}finally{working=false}
+                                catch(e:CancellationException){throw e}catch(e:Exception){message=(e.message?:"Ошибка скачивания")+(if(entry.browserPage!=null)". Открой сайт источника и импортируй доступный экспорт." else "")}finally{working=false}
                             }
-                        },enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text(entry.label);Text(entry.provider,style=MaterialTheme.typography.labelSmall)}}
+                            }
+                        },enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text(entry.label);Text(entry.provider+(if(entry.modelOnly)" · поиск других измерений" else if(entry.files.isEmpty())" · экспорт через сайт" else ""),style=MaterialTheme.typography.labelSmall)}}
                     }
                     if(visible.size>120)item{Text("Уточни запрос, чтобы показать остальные результаты.")}
                     if(visible.isEmpty()&&!working)item{Text("Ничего не найдено. Проверь источник или запрос.")}
