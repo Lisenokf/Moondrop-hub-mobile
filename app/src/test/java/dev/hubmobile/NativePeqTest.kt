@@ -20,8 +20,11 @@ class NativePeqTest {
    for(type in 4..5){val b=Band(type,1000,0.0,kotlin.math.sqrt(.5));assertTrue(type in DeviceProfile.menuTypes);assertEquals(-3.01029995664,NativePeq.db(NativePeq.coeff(b),1000.0),1e-7)}
  }
 
- @Test fun normalization(){val bands=listOf(Band(2,500,6.0,1.0));val n=GraphNormalization();assertEquals(60.0,n.value(bands,500.0),1e-8);assertEquals(54.0,n.offset(bands),1e-8);assertEquals(0.0,NativePeq.response(bands,500.0)-6.0,1e-8)}
+ @Test fun normalization(){val bands=listOf(Band(2,500,6.0,1.0));val n=GraphNormalization();assertEquals(62.0,n.value(PeqState(bands,0.0,-4.0),500.0),1e-8);assertEquals(56.0,n.offset(-4.0),1e-8);assertEquals(0.0,NativePeq.response(bands,500.0)-6.0,1e-8)}
  @Test fun writePackets(){val b=Band(2,1000,-3.0,1.0);val p=NativeWrite.band(2,b);assertEquals(64,p.size);assertArrayEquals(byteArrayOf(0x4b,1,9,0,0,2,0,0),p.copyOf(8));assertEquals(1000,NativePeq.u16(p,28));assertEquals(256,NativePeq.u16(p,30));assertEquals(-768,NativePeq.s16(p,32));assertEquals(2,NativePeq.u(p,34));assertEquals(7,NativePeq.u(p,36));assertArrayEquals(byteArrayOf(0x4b,1,10,2,0,-1,-1,-1),NativeWrite.activate(2).copyOf(8));assertEquals(-768,NativePeq.s16(NativeWrite.gain(35,-3.0),4));assertEquals(1,NativePeq.u(NativeWrite.flash(true),2));assertEquals(4,NativePeq.u(NativeWrite.flash(false),2))}
  @Test fun writePlan(){val old=NativePeq.defaults();assertFalse(NativeWrite.plan(old,old).changed);val wanted=old.copy(bands=old.bands.mapIndexed{i,b->if(i==2)Band(2,1000,2.0,1.0)else b},pre=-3.0);val plan=NativeWrite.plan(old,wanted);assertEquals(listOf(2),plan.bands.map{it.first});assertTrue(plan.eqChanged);assertNull(plan.global);val raw=List(8){i->if(i==2)plan.bands.single().second else ByteArray(64)};NativeWrite.verify(plan,ReadResult(plan.expected,"0.7",7,raw));try{NativeWrite.verify(plan,ReadResult(plan.expected,"0.7",7,List(8){ByteArray(64)}));fail()}catch(_:IllegalArgumentException){}}
  @Test fun rejectsOverflow(){try{NativeWrite.band(0,Band(3,8000,6.0,.7));fail()}catch(_:IllegalArgumentException){}}
+
+ @Test fun globalInteger(){assertEquals(-1024,NativePeq.s16(NativeWrite.gain(3,-4.0),4));try{NativeWrite.gain(3,-4.5);fail()}catch(_:IllegalArgumentException){}}
+ @Test fun undoRedo(){val h=PeqHistory();val a=NativePeq.defaults();val b=a.copy(global=-1.0);val c=a.copy(global=-2.0);h.record(a,b,1000);h.record(b,c,1100);assertEquals(a,h.undo(c));assertEquals(c,h.redo(a));h.record(c,b,2000);assertFalse(h.canRedo);assertEquals(c,h.undo(b))}
 }

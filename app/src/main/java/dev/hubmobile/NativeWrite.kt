@@ -37,6 +37,7 @@ object NativeWrite {
     fun activate(index:Int):ByteArray{require(index in 0..7);return frame(10).apply{this[3]=index.toByte();for(i in 5..7)this[i]=0xff.toByte()}}
     fun gain(sub:Int,value:Double):ByteArray{
         require(sub==3||sub==35);require(value.isFinite()&&value in -30.0..12.0){"Gain вне диапазона"}
+        require(sub!=3||value==round(value)){"Global Gain должен быть целым"}
         return frame(sub).also{buf(it).putShort(4,(quant(value)*256).toInt().toShort())}
     }
     fun flash(eq:Boolean)=frame(if(eq)1 else 4)
