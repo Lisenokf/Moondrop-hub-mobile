@@ -148,8 +148,8 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
     var message by remember{mutableStateOf("")}
     var libraryReadable by remember{mutableStateOf(true)}
     var items by remember{mutableStateOf(runCatching{
-        val arr=JSONArray(prefs.getString("preset_library_v1","[]"))
-        (0 until arr.length()).map{val o=arr.getJSONObject(it);SavedPeq(o.getString("id"),o.getString("name"),decode(o.getJSONObject("state").toString()))}
+        val arr=JSONArray(prefs.getString("preset_library_v2",null)?:prefs.getString("preset_library_v1","[]"))
+        (0 until arr.length()).map{val o=arr.getJSONObject(it);val s=if(o.has("txt"))PeqTextFormat.parse(o.getString("txt"),0.0)else decode(o.getJSONObject("state").toString());SavedPeq(o.getString("id"),o.getString("name"),s.copy(pre=0.0,global=0.0))}
     }.getOrElse{libraryReadable=false;message="Ошибка чтения библиотеки. Перезапись заблокирована.";emptyList()})}
     var io by remember{mutableStateOf(false)}
     var naming by remember{mutableStateOf(false)}
@@ -159,9 +159,9 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
     fun store(next:List<SavedPeq>){
         check(libraryReadable){"Библиотека недоступна для записи"}
         require(next.size<=100){"Не более 100 пресетов"}
-        val arr=JSONArray();next.forEach{arr.put(JSONObject().put("id",it.id).put("name",it.name).put("state",JSONObject(encode(it.state))))}
-        check(prefs.edit().putString("preset_library_v1",arr.toString()).commit()){"Не удалось сохранить библиотеку"}
-        items=next
+        val arr=JSONArray();next.forEach{arr.put(JSONObject().put("id",it.id).put("name",it.name).put("txt",PeqTextFormat.exportHub(it.state)))}
+        check(prefs.edit().putString("preset_library_v2",arr.toString()).commit()){"Не удалось сохранить библиотеку"}
+        items=next.map{it.copy(state=PeqTextFormat.parse(PeqTextFormat.exportHub(it.state),0.0))}
     }
     fun validate(s:PeqState):PeqState{require(s.bands.all{it.type==0||runCatching{NativeWrite.canonical(it)}.isSuccess}){"Неподдерживаемые параметры фильтра"};NativeWrite.plan(NativePeq.defaults(),s);return s}
     val importPreset=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
@@ -173,8 +173,8 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
                     val j=JSONObject(raw.trimStart('\uFEFF',' ','\n','\r','\t'))
                     require(!j.has("format")||j.optString("format")=="hub-mobile-peq-v1"){"Неизвестный формат JSON"}
                     val obj=j.optJSONObject("state")?:j
-                    SavedPeq(UUID.randomUUID().toString(),j.optString("name",name.substringBeforeLast('.')).take(80),validate(decode(obj.toString())))
-                }else SavedPeq(UUID.randomUUID().toString(),name.substringBeforeLast('.').take(80),PeqTextFormat.parse(raw,state.global,state.pre))
+                    SavedPeq(UUID.randomUUID().toString(),j.optString("name",name.substringBeforeLast('.')).take(80),validate(decode(JSONObject(obj.toString()).put("pre",0.0).put("global",0.0).toString())))
+                }else SavedPeq(UUID.randomUUID().toString(),name.substringBeforeLast('.').take(80),PeqTextFormat.parse(raw,0.0).copy(pre=0.0,global=0.0))
                 store(items+preset);message="Импортирован: "+preset.name
             }catch(e:Exception){message=e.message?:"Ошибка импорта"}finally{io=false}
         }}
@@ -186,35 +186,36 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
         val raw=exportData;if(uri!=null){io=true;scope.launch{try{withContext(Dispatchers.IO){ctx.writeLocal(uri,raw)};message="TXT сохранён"}catch(e:Exception){message=e.message?:"Ошибка экспорта"}finally{io=false}}}
     }
     fun fileName(name:String)=name.replace(Regex("[^\\p{L}\\p{N}._-]"),"_").take(60).ifBlank{"preset"}
-    fun json(name:String,s:PeqState){try{exportData=JSONObject().put("format","hub-mobile-peq-v1").put("name",name).put("state",JSONObject(encode(s))).toString(2);exportJson.launch(fileName(name)+".json")}catch(e:Exception){message=e.message?:"Ошибка экспорта"}}
+    fun json(name:String,s:PeqState){try{exportData=JSONObject().put("format","hub-mobile-peq-v1").put("name",name).put("state",JSONObject().put("bands",JSONObject(encode(s)).getJSONArray("bands"))).toString(2);exportJson.launch(fileName(name)+".json")}catch(e:Exception){message=e.message?:"Ошибка экспорта"}}
     fun text(name:String,s:PeqState){try{exportData=PeqTextFormat.exportHub(s);exportText.launch(fileName(name)+".txt")}catch(e:Exception){message=e.message?:"Ошибка экспорта"}}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp).padding(bottom=DockClearance),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("Пресеты",style=MaterialTheme.typography.titleLarge)
         Text("Библиотека на устройстве · ${items.size}/100",style=MaterialTheme.typography.bodySmall)
-        Button({rename=null;naming=true},enabled=!busy&&!io,modifier=Modifier.fillMaxWidth()){Text("Сохранить текущий PEQ")}
+        Button({rename=null;naming=true},enabled=!busy&&!io,modifier=Modifier.fillMaxWidth()){Text("Сохранить пресет · TXT Hub")}
         OutlinedButton({importPreset.launch(arrayOf("*/*"))},enabled=!busy&&!io,modifier=Modifier.fillMaxWidth()){Text("Импорт из файла")}
-        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){OutlinedButton({json("HubMobile",state)},enabled=!io,modifier=Modifier.weight(1f)){Text("Экспорт JSON")};OutlinedButton({text("eq",state)},enabled=!io,modifier=Modifier.weight(1f)){Text("TXT Hub")}}
+        OutlinedButton({text("eq",state)},enabled=!io,modifier=Modifier.fillMaxWidth()){Text("Экспорт eq.txt")}
         if(io)LinearProgressIndicator(Modifier.fillMaxWidth())
         items.asReversed().forEach{item->
             key(item.id){OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(item.name,style=MaterialTheme.typography.titleMedium)
-                Text("${item.state.bands.count{it.type!=0}} полос · Preamp ${fmt(item.state.pre,1)} · Global ${fmt(item.state.global,0)} дБ",style=MaterialTheme.typography.bodySmall)
+                Text("${item.state.bands.count{it.type!=0}} полос · TXT Hub",style=MaterialTheme.typography.bodySmall)
+                PresetMiniGraph(item.state.bands)
                 Button({load(item.state)},enabled=!busy&&!io){Text("В редактор")}
-                Row{TextButton({rename=item;naming=true},enabled=!io){Text("Имя")};TextButton({json(item.name,item.state)},enabled=!io){Text("JSON")};TextButton({text(item.name,item.state)},enabled=!io){Text("TXT")};TextButton({deleting=item},enabled=!io){Text("Удалить")}}
+                Row{TextButton({rename=item;naming=true},enabled=!io){Text("Имя")};TextButton({text(item.name,item.state)},enabled=!io){Text("TXT")};TextButton({deleting=item},enabled=!io){Text("Удалить")}}
             }}}
         }
         HorizontalDivider()
-        Text("Восстановление",style=MaterialTheme.typography.titleMedium)
+        Text("Восстановление фильтров",style=MaterialTheme.typography.titleMedium)
         listOf("draft" to "Старый черновик","recovery" to "До повторного чтения","hardware_backup" to "Резервная копия ЦАП").forEach{(key,label)->
             OutlinedButton({try{load(decode(prefs.getString(key,null)?:error("Нет копии")))}catch(e:Exception){message=e.message?:"Ошибка"}},enabled=!busy&&!io&&prefs.contains(key),modifier=Modifier.fillMaxWidth()){Text(label)}
         }
         if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.bodySmall)
-        Text("Загрузка не отправляет команды в ЦАП. JSON хранит все типы фильтров и Global Gain; TXT Hub — 8 полос, как на сайте. Preamp и Global Gain в TXT отсутствуют и сохраняются текущими при импорте. Для полной копии используй JSON.",style=MaterialTheme.typography.labelSmall)
+        Text("Пресеты хранят только восемь полос в формате TXT Hub. Global Gain остаётся текущим, Preamp вычисляется по суммарному PEQ при загрузке. Загрузка не отправляет команды в ЦАП.",style=MaterialTheme.typography.labelSmall)
     }
     if(naming){
         var name by remember(rename?.id){mutableStateOf(rename?.name?:"Новый пресет")}
         AlertDialog(onDismissRequest={naming=false},title={Text(if(rename==null)"Сохранить пресет" else "Переименовать")},text={OutlinedTextField(name,{name=it.take(80)},singleLine=true,label={Text("Название")})},confirmButton={TextButton({
-            try{val existing=rename;val title=name.trim();require(title.isNotEmpty());store(if(existing==null)items+SavedPeq(UUID.randomUUID().toString(),title,state)else items.map{if(it.id==existing.id)it.copy(name=title)else it});naming=false;message="Сохранено"}catch(e:Exception){message=e.message?:"Ошибка"}
+            try{val existing=rename;val title=name.trim();require(title.isNotEmpty());store(if(existing==null)items+SavedPeq(UUID.randomUUID().toString(),title,state.copy(pre=0.0,global=0.0))else items.map{if(it.id==existing.id)it.copy(name=title)else it});naming=false;message="Сохранено"}catch(e:Exception){message=e.message?:"Ошибка"}
         },enabled=name.isNotBlank()){Text("Готово")}},dismissButton={TextButton({naming=false}){Text("Отмена")}})
     }
     deleting?.let{item->AlertDialog(onDismissRequest={deleting=null},title={Text("Удалить «${item.name}»?")},text={Text("Только локальный пресет. Настройки ЦАП не изменятся.")},confirmButton={TextButton({try{store(items.filter{it.id!=item.id});deleting=null}catch(e:Exception){message=e.message?:"Ошибка"}}){Text("Удалить")}},dismissButton={TextButton({deleting=null}){Text("Отмена")}})}
@@ -230,4 +231,26 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
         }}
     }
     TextButton({try{raw=PeqTextFormat.exportHub(state);save.launch("eq.txt")}catch(e:Exception){onStatus(e.message?:"Ошибка экспорта")}},enabled=enabled,contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)){Text("TXT",fontSize=11.sp)}
+}
+
+@Composable private fun PresetMiniGraph(bands:List<Band>){
+    val color=MaterialTheme.colorScheme.primary
+    val grid=MaterialTheme.colorScheme.outlineVariant
+    val ink=MaterialTheme.colorScheme.onSurfaceVariant
+    val samples=remember(bands){
+        val coeffs=bands.filter{it.type!=0&&NativePeq.usable(it)}.map{NativePeq.coeff(it)}
+        ((0..256).map{20.0*1000.0.pow(it/256.0)}+bands.filter{it.type!=0}.map{it.f.toDouble()}).distinct().sorted().map{f->f to coeffs.sumOf{NativePeq.db(it,f)}}
+    }
+    val scale=remember(samples){max(6.0,ceil((samples.maxOfOrNull{abs(it.second)}?:0.0)/3)*3)}
+    Canvas(Modifier.fillMaxWidth().height(78.dp)){
+        val left=24.dp.toPx();val right=size.width-7.dp.toPx();val top=5.dp.toPx();val bottom=size.height-15.dp.toPx()
+        if(right<=left||bottom<=top)return@Canvas
+        fun x(f:Double)=left+(right-left)*(ln(f/20)/ln(1000.0)).toFloat()
+        fun y(db:Double)=top+(bottom-top)*((scale-db)/(2*scale)).toFloat()
+        val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{this.color=ink.toArgb();textSize=9.sp.toPx()}
+        for(v in listOf(-scale,0.0,scale)){drawLine(grid,Offset(left,y(v)),Offset(right,y(v)),if(v==0.0)1.3.dp.toPx()else .6.dp.toPx());drawContext.canvas.nativeCanvas.drawText(fmt(v,0),0f,y(v)+3.dp.toPx(),paint)}
+        for(f in listOf(20,100,1000,10000,20000)){val xx=x(f.toDouble());drawLine(grid,Offset(xx,top),Offset(xx,bottom));if(f!=20000){val label=freq(f);drawContext.canvas.nativeCanvas.drawText(label,(xx-paint.measureText(label)/2).coerceIn(0f,(size.width-paint.measureText(label)).coerceAtLeast(0f)),size.height-2.dp.toPx(),paint)}}
+        val path=Path();samples.forEachIndexed{i,(f,v)->if(i==0)path.moveTo(x(f),y(v))else path.lineTo(x(f),y(v))}
+        drawPath(path,color,style=Stroke(1.7.dp.toPx()))
+    }
 }

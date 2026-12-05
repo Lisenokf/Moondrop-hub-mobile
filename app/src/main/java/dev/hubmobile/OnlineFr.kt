@@ -24,10 +24,10 @@ import java.net.URL
 import java.io.ByteArrayOutputStream
 import kotlin.math.*
 
-internal data class RemoteFr(val label:String,val provider:String,val files:List<String>,val target:Boolean=false)
+internal data class RemoteFr(val label:String,val provider:String,val files:List<String>,val target:Boolean=false,val autoEqCsv:Boolean=false)
 internal object OnlineFr {
     private const val superBase="https://squig.link/data/"
-    data class Provider(val name:String,val bases:List<String>)
+    data class Provider(val name:String,val bases:List<String>,val indexKey:String?=null)
     val providers=listOf(
         Provider("Super* Review · Squiglink",listOf(superBase)),
         Provider("Crinacle · IEC 60318-4 (711)",listOf("https://graph.hangout.audio/iem/711/data/","https://graph.hangout.audio/iem/711/")),
@@ -35,7 +35,16 @@ internal object OnlineFr {
         Provider("Precogvision · Squiglink",listOf("https://precog.squig.link/data/")),
         Provider("RikudouGoku · Squiglink",listOf("https://rg.squig.link/data/")),
         Provider("Timmy / Gizaudio · Squiglink",listOf("https://timmyv.squig.link/data/")),
-        Provider("Avishai · 711",listOf("https://avishai.squig.link/data/"))
+        Provider("Avishai · 711",listOf("https://avishai.squig.link/data/")),
+        Provider("Bedrock Reviews · Squiglink",listOf("https://bedrock.squig.link/data/")),
+        Provider("Regan Cipher · Squiglink",listOf("https://regancipher.squig.link/data/")),
+        Provider("Hi End Portable · Squiglink",listOf("https://cqtek.squig.link/data/")),
+        Provider("Oratory1990 · in-ear",emptyList(),"oratory1990/in-ear"),
+        Provider("Oratory1990 · over-ear (GRAS)",emptyList(),"oratory1990/over-ear"),
+        Provider("HypetheSonics · GRAS RA0045",emptyList(),"HypetheSonics/GRAS RA0045 in-ear"),
+        Provider("HypetheSonics · B&K 5128",emptyList(),"HypetheSonics/Bruel & Kjaer 5128 in-ear"),
+        Provider("Super* Review · AutoEq IEM",emptyList(),"Super Review/in-ear"),
+        Provider("Super* Review · AutoEq over-ear",emptyList(),"Super Review/over-ear")
     )
     private val hosts=providers.flatMap{it.bases}.map{URL(it).host}.toSet()+ "raw.githubusercontent.com"
     private const val autoBase="https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/targets/"
@@ -59,6 +68,7 @@ internal object OnlineFr {
         try{
             val status=c.responseCode
             if(status==404)throw MissingFile()
+            if(status==403)throw AccessDenied()
             require(status in 200..299){"HTTP "+status}
             require(c.contentLength<=2_000_000){"Файл слишком большой"}
             return c.inputStream.use{input->
@@ -69,10 +79,16 @@ internal object OnlineFr {
         }finally{c.disconnect()}
     }
     private class MissingFile:Exception("Файл отсутствует")
+    private class AccessDenied:Exception("HTTP 403 · источник запретил скачивание. Используй разрешённый экспорт или другой источник.")
     /** Legacy Squiglink public directory. Keep source/rig identity visible. */
-    fun catalog(provider:Provider):List<RemoteFr> {
+    fun catalog(provider:Provider,localIndex:String?=null):List<RemoteFr> {
+        provider.indexKey?.let{key->
+            val names=JSONObject(requireNotNull(localIndex)).getJSONArray(key)
+            val base="https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/"+key.split("/").joinToString("/"){segment(it)}+"/"
+            return (0 until names.length()).map{i->val name=names.getString(i);RemoteFr(name,provider.name,listOf(base+segment(name)+"/"+segment(name)+".csv"),autoEqCsv=true)}
+        }
         var last:Exception?=null
-        for(base in provider.bases){try{return parseCatalog(get(base+"phone_book.json"),provider,base)}catch(e:Exception){last=e}}
+        for(base in provider.bases){try{return parseCatalog(get(base+"phone_book.json"),provider,base)}catch(e:AccessDenied){throw e}catch(e:Exception){last=e}}
         throw IllegalStateException("Не удалось загрузить каталог "+provider.name,last)
     }
     fun parseCatalog(raw:String,provider:Provider,baseUrl:String):List<RemoteFr> {
@@ -108,6 +124,7 @@ internal object OnlineFr {
         return ((if(provider==providers.first())seed else emptyList())+out).distinctBy{it.files.take(2)}.sortedBy{it.label.lowercase()}
     }
     fun download(entry:RemoteFr):FrCurve {
+        if(entry.autoEqCsv)return FrFormat.parseAutoEq((entry.label+" · "+entry.provider).take(120),get(entry.files.single()))
         fun fetch(address:String)=try{FrFormat.parse(entry.label,get(address))}catch(e:MissingFile){null}
         val channels=if(entry.target)entry.files.mapNotNull{fetch(it)} else {
             val stereo=entry.files.take(2).mapNotNull{fetch(it)}
@@ -152,7 +169,7 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
         if(working||target)return
         catalogAttempted=true;working=true;message="Загрузка каталога…"
         scope.launch{
-            try{online=withContext(Dispatchers.IO){OnlineFr.catalog(provider)};message="Моделей / вариантов: "+online.size}
+            try{online=withContext(Dispatchers.IO){OnlineFr.catalog(provider,if(provider.indexKey!=null)ctx.assets.open("fr_provider_index.json").bufferedReader().use{it.readText()}else null)};message="Моделей / вариантов: "+online.size}
             catch(e:CancellationException){throw e}catch(e:Exception){message="Каталог недоступен: "+(e.message?:"ошибка сети")+". Попробуй другой источник или импорт файла."}finally{working=false}
         }
     }

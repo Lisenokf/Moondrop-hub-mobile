@@ -19,13 +19,20 @@ internal data class FrCurve(val name:String,val points:List<FrPoint>){
 internal object FrFormat{
     fun parse(name:String,raw:String):FrCurve{
         require(raw.length<=2_000_000){"Файл слишком большой"}
+        require(!raw.trimStart().startsWith("<")){"Вместо измерения получена веб-страница"}
         val points=mutableListOf<FrPoint>()
+        var footer=false;var footerCount=0
         for((i,original) in raw.lineSequence().withIndex()){
             val line=original.trim().trimStart('\uFEFF')
             if(line.isEmpty()||line.startsWith("#")||line.startsWith("*")||line.startsWith("//"))continue
             val cols=line.split(Regex("[,;\\s]+")).map{it.trim('"')}
             val f=cols.firstOrNull()?.toDoubleOrNull()
-            if(f==null){require(points.isEmpty()&&i<50){"Строка ${i+1}: неверная частота"};continue}
+            if(f==null){
+                if(points.isEmpty()&&i<50)continue
+                require(points.size>=8&&footerCount<32&&line.firstOrNull()?.let{it.isLetter()||it in listOf('[','(','-','=')}==true&&line.any{it.isLetter()}){"Строка ${i+1}: неверная частота"}
+                footer=true;footerCount++;continue
+            }
+            require(!footer){"Строка ${i+1}: текст внутри таблицы измерений"}
             val db=cols.getOrNull(1)?.toDoubleOrNull()?:error("Строка ${i+1}: неверный уровень")
             require(f.isFinite()&&db.isFinite()&&f>0&&db in -300.0..300.0){"Строка ${i+1}: недопустимые данные"}
             if(f in 20.0..20000.0)points.add(FrPoint(f,db))
@@ -34,6 +41,12 @@ internal object FrFormat{
         val clean=points.groupBy{it.hz}.map{(hz,p)->FrPoint(hz,p.map{it.db}.average())}.sortedBy{it.hz}
         require(clean.size>=2){"Нужны минимум две точки в диапазоне 20–20000 Гц"}
         return FrCurve(name.take(120),clean)
+    }
+    fun parseAutoEq(name:String,raw:String):FrCurve{
+        val first=raw.lineSequence().firstOrNull()?.trim()?.trimStart('\uFEFF')?.split(',')?:error("Пустой CSV")
+        val frequency=first.indexOf("frequency");val measured=first.indexOf("raw")
+        require(frequency>=0&&measured>=0){"В CSV нет исходного измерения raw"}
+        return parse(name,raw.lineSequence().drop(1).filter{it.isNotBlank()}.joinToString("\n"){line->val c=line.split(',');require(c.size>max(frequency,measured));c[frequency]+","+c[measured]})
     }
     fun commonReference(a:FrCurve,b:FrCurve,requested:Int):Double{
         val lo=max(a.low,b.low);val hi=min(a.high,b.high)
@@ -80,8 +93,7 @@ internal object LocalAutoEq{
         }
         val sorted=bands.sortedBy{it.f}.toMutableList()
         while(sorted.size<8)sorted.add(Band(f=1000))
-        val peak=NativePeq.frequencies(sorted).maxOf{NativePeq.response(sorted,it)}
-        val pre=-ceil(max(0.0,peak))
+        val pre=NativePeq.autoPreamp(sorted)
         require(pre>=-30.0){"Не хватает диапазона Preamp для безопасного запаса"}
         val state=PeqState(sorted,pre,global.roundToInt().toDouble().coerceIn(DeviceProfile.globalRange))
         NativeWrite.plan(NativePeq.defaults(),state)

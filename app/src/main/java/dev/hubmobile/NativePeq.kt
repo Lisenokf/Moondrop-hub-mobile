@@ -7,6 +7,28 @@ data class PeqState(val bands:List<Band>,val pre:Double=0.0,val global:Double=0.
 data class ReadResult(val state:PeqState,val firmware:String,val slot:Int,val rawBands:List<ByteArray> = emptyList())
 object NativePeq {
     val names=listOf("OFF","LSQ","PK","HSQ","LPF","HPF")
+    /** Conservative whole-dB headroom for the combined digital filter response,
+     * independent of output gain and acoustic measurement. Use wire-quantized bands where valid. */
+    fun autoPreamp(bands:List<Band>):Double {
+        val coeffs=bands.filter{it.type!=0&&usable(it)}.map{b->
+            coeff(runCatching{NativeWrite.canonical(b)}.getOrDefault(b))
+        }
+        if(coeffs.isEmpty())return 0.0
+        fun at(f:Double)=coeffs.sumOf{db(it,f)}
+        // Include DC/Nyquist and the entire audio range, not just individual filter gains.
+        val fs=(listOf(0.0,48000.0)+frequencies(bands)).sorted()
+        var peak=0.0
+        val values=fs.map{at(it)}
+        for(i in fs.indices){
+            peak=max(peak,values[i])
+            if(i>0&&i<fs.lastIndex&&values[i]>values[i-1]&&values[i]>=values[i+1]){
+                var lo=fs[i-1];var hi=fs[i+1]
+                repeat(18){val l=(2*lo+hi)/3;val r=(lo+2*hi)/3;if(at(l)<at(r))lo=l else hi=r}
+                peak=max(peak,at((lo+hi)/2))
+            }
+        }
+        return if(peak<=1e-8)0.0 else -ceil(peak)
+    }
     fun defaults()=PeqState(listOf(60,120,250,500,1000,2000,4000,8000).map { Band(f=it) })
     fun packet(sub:Int,index:Int=0):ByteArray {
         require(sub in listOf(3,9,12,15,35)&&index in 0..7)

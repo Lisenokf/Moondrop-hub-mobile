@@ -45,4 +45,21 @@ class WorkspaceTest{
    assertEquals(3,s.bands[7].type);assertEquals(0,s.bands[0].type)
    assertEquals(8,PeqTextFormat.exportHub(s).trim().lines().size)
  }
+
+ @Test fun autoPreampCombined(){
+   val flat=NativePeq.defaults().bands
+   assertEquals(0.0,NativePeq.autoPreamp(flat),1e-9)
+   val bands=flat.toMutableList()
+   bands[0]=Band(2,1000,3.0,1.0);bands[1]=Band(2,1000,3.0,1.0)
+   val p=NativePeq.autoPreamp(bands)
+   assertTrue(p<=-6.0&&p>=-7.0)
+   assertTrue(NativePeq.response(bands,1000.0)+p<=1e-7)
+ }
+ @Test fun frFooterAndRawColumn(){
+   val data=(1..8).joinToString("\n"){(it*100).toString()+" 60"}
+   assertEquals(8,FrFormat.parse("hbb",data+"\nMeasurement notes: test").points.size)
+   try{FrFormat.parse("bad",data+"\nNotes\n900 60");fail()}catch(_:IllegalArgumentException){}
+   val c=FrFormat.parseAutoEq("test","frequency,smoothed,raw,target\n100,50,60,99\n1000,50,70,99")
+   assertEquals(60.0,c.at(100.0)!!,1e-9)
+ }
 }
