@@ -53,13 +53,14 @@ class NativeActivity:ComponentActivity(){
     private var historyVersion by mutableIntStateOf(0)
     private var autoApply by mutableStateOf(false)
     private var autoPaused by mutableStateOf(true)
+    private var autoDraftEligible=false
     private val autoGate=AutoApplyGate()
     private val autoHandler=Handler(Looper.getMainLooper())
-    private val autoTask=Runnable{if(autoApply&&!autoPaused&&dirty&&!busy&&connected&&foreground&&!connectionDialog)autoGate.ticket()?.let{writeDevice(false,it)}}
+    private val autoTask=Runnable{if(autoApply&&!autoPaused&&autoDraftEligible&&dirty&&!busy&&connected&&foreground&&!connectionDialog)autoGate.ticket()?.let{writeDevice(false,it)}}
     private fun cancelAuto(){autoHandler.removeCallbacks(autoTask)}
-    private fun queueAuto(){cancelAuto();if(autoApply&&!autoPaused&&dirty&&connected&&!busy&&foreground&&!connectionDialog)autoHandler.postDelayed(autoTask,850)}
+    private fun queueAuto(){cancelAuto();if(autoApply&&!autoPaused&&autoDraftEligible&&dirty&&connected&&!busy&&foreground&&!connectionDialog)autoHandler.postDelayed(autoTask,850)}
     private fun stopAuto(){autoGate.disable();cancelAuto();autoPaused=true}
-    private fun armAuto(){if(autoApply&&connected&&foreground&&!permissionPending&&!connectionDialog){autoGate.enable();autoPaused=false}}
+    private fun armAuto(){if(autoApply&&connected&&foreground&&!busy&&!permissionPending&&!connectionDialog){autoGate.enable();autoPaused=false}}
     private var autoFault=false
     private fun disableAutoFromUi(){autoApply=false;autoFault=false;prefs.edit().putBoolean("autoApply",false).apply();stopAuto();log("AUTO APPLY OFF; pending preview cancelled");status=if(busy)"Автоприменение выключено · завершение текущей проверки" else "Автоприменение выключено"}
     private fun enableAuto(){autoApply=true;autoFault=false;prefs.edit().putBoolean("autoApply",true).apply();armAuto();log("AUTO APPLY ON (NO FLASH)");queueAuto()}
@@ -95,7 +96,7 @@ class NativeActivity:ComponentActivity(){
         }
     }
     private fun edit(v:PeqState){if(busy||v==state)return;history.record(state,v,SystemClock.elapsedRealtime());historyVersion++;setDraft(v)}
-    private fun setDraft(v:PeqState,schedule:Boolean=true){state=v;dirty=lastHardware?.let{!NativeWrite.sameState(it.state,v)}?:true;if(schedule)queueAuto()else cancelAuto()}
+    private fun setDraft(v:PeqState,schedule:Boolean=true){state=v;dirty=lastHardware?.let{!NativeWrite.sameState(it.state,v)}?:true;autoDraftEligible=schedule;if(schedule)queueAuto()else cancelAuto()}
     private fun loadToEditor(v:PeqState){if(busy)return;history.boundary();history.record(state,v,SystemClock.elapsedRealtime());history.boundary();historyVersion++;setDraft(v,false);status="Пресет в редакторе · применить вручную"}
     private fun undoEdit(redo:Boolean){if(busy)return;val v=(if(redo)history.redo(state)else history.undo(state))?:return;historyVersion++;setDraft(v)}
     private fun encode(s:PeqState):String=JSONObject().put("pre",s.pre).put("global",s.global).put("bands",JSONArray().apply{s.bands.forEach{put(JSONObject().put("type",it.type).put("f",it.f).put("g",it.g).put("q",it.q))}}).toString()
@@ -130,7 +131,7 @@ class NativeActivity:ComponentActivity(){
                     Thread.sleep(350)
                     attempt()
                 }
-                runOnUiThread{if(!gone&&token==generation){busy=false;if(usb.deviceList.containsKey(d.deviceName)&&usb.hasPermission(d)){state=result.state;lastHardware=result;history.clear();historyVersion++;dirty=false;connected=true;if(sameDevice&&priorHardware!=null&&priorVerified!=null&&priorHardware.slot==result.slot&&priorHardware.firmware==result.firmware&&NativeWrite.sameState(priorHardware.state,result.state)&&runCatching{NativeWrite.verify(priorVerified,result)}.isSuccess){verifiedPlan=priorVerified;flashSections=priorFlash};details="FW "+result.firmware+" · слот "+result.slot;status="Считано 8 фильтров";connectionDialog=false;autoFault=false;armAuto();val pending=prefs.getString("pending_flash",null);if(pending!=null&&(prefs.getBoolean("pending_flash_detached",false)||prefs.getString("pending_flash_device",null)!=d.deviceName)){status=if(runCatching{NativeWrite.sameState(decode(pending),result.state)}.getOrDefault(false))"Настройки совпали после переподключения" else "После переподключения параметры отличаются";prefs.edit().remove("pending_flash").remove("pending_flash_device").remove("pending_flash_detached").apply()}}else status="ЦАП отключён"}}
+                runOnUiThread{if(!gone&&token==generation){busy=false;if(usb.deviceList.containsKey(d.deviceName)&&usb.hasPermission(d)){state=result.state;lastHardware=result;autoDraftEligible=false;history.clear();historyVersion++;dirty=false;connected=true;if(sameDevice&&priorHardware!=null&&priorVerified!=null&&priorHardware.slot==result.slot&&priorHardware.firmware==result.firmware&&NativeWrite.sameState(priorHardware.state,result.state)&&runCatching{NativeWrite.verify(priorVerified,result)}.isSuccess){verifiedPlan=priorVerified;flashSections=priorFlash};details="FW "+result.firmware+" · слот "+result.slot;status="Считано 8 фильтров";connectionDialog=false;autoFault=false;armAuto();val pending=prefs.getString("pending_flash",null);if(pending!=null&&(prefs.getBoolean("pending_flash_detached",false)||prefs.getString("pending_flash_device",null)!=d.deviceName)){status=if(runCatching{NativeWrite.sameState(decode(pending),result.state)}.getOrDefault(false))"Настройки совпали после переподключения" else "После переподключения параметры отличаются";prefs.edit().remove("pending_flash").remove("pending_flash_device").remove("pending_flash_detached").apply()}}else status="ЦАП отключён"}}
             }catch(e:Exception){log("Read: "+e);runOnUiThread{if(!gone&&token==generation){busy=false;connected=false;status=e.message?:"Ошибка чтения"}}}
         }
     }
@@ -243,7 +244,7 @@ class NativeActivity:ComponentActivity(){
                 log(if(persist)"END MANUAL FLASH" else "END VOLATILE APPLY")
 
                 runOnUiThread{if(!gone&&token==generation){
-                    busy=false;state=finalResult.first.state;lastHardware=finalResult.first;dirty=false;connected=true;verifiedPlan=finalResult.second;flashSections=sections
+                    busy=false;state=finalResult.first.state;lastHardware=finalResult.first;autoDraftEligible=false;dirty=false;connected=true;verifiedPlan=finalResult.second;flashSections=sections
                     status=if(savedNow)"Сохранено, повторное чтение совпало. Flash проверь после переподключения." else if(persist&&pendingVerification!=null)"Временная запись проверена после повтора. Нажми «Сохранить» ещё раз." else if(finalResult.second!=null)if(autoTicket!=null&&(!autoApply||autoPaused))"Текущая операция проверена. Автоприменение выключено." else "Временно применено. Flash не записана." else "Изменений нет"
                 }}
             }catch(e:PreviewCancelled){log("VOLATILE APPLY CANCELLED BEFORE WRITE");runOnUiThread{if(!gone&&token==generation){busy=false;status="Автоприменение выключено · изменения остались в редакторе"}}
@@ -278,7 +279,7 @@ class NativeActivity:ComponentActivity(){
         if(connectionDialog){
             // Enumerate only; access is requested exclusively by a selected row.
             LaunchedEffect(Unit){scan(true);while(true){kotlinx.coroutines.delay(500);scan()}}
-            DeviceSearchScreen(status,discovered,busy||permissionPending,deviceKey,{scan(true)},{connect(it)},{connectionDialog=false})
+            DeviceSearchScreen(status,discovered,busy||permissionPending,deviceKey,{scan(true)},{connect(it)},{connectionDialog=false;if(!autoFault)armAuto()})
             return
         }
         Box(Modifier.fillMaxSize().systemBarsPadding()){
@@ -290,7 +291,7 @@ class NativeActivity:ComponentActivity(){
                     1->FrWorkspace(prefs,state,normLevel,normFreq,normalized,busy,{v->loadToEditor(v);tab=0})
                     2->PresetWorkspace(prefs,state,busy,{v->loadToEditor(v);tab=0},encode={encode(it)},decode={decode(it)})
                     else->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom=DockClearance),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                        Text("Устройство",style=MaterialTheme.typography.titleMedium);Text(details);Text(status);Text("Расчёт PEQ: 96 кГц (модель DSP, не частота аудиопотока)",style=MaterialTheme.typography.labelSmall);OutlinedButton({connectionDialog=true;scan(true)},enabled=!busy&&!permissionPending){Text("Поиск устройств")};Row(verticalAlignment=Alignment.CenterVertically){Text("Автопоиск устройств",Modifier.weight(1f));Switch(autoConnect,{autoConnect=it;updateAppearance()})};OutlinedButton({logDialog=true}){Text("USB-журнал / диагностика")};Button({openOnline()},enabled=!busy&&!permissionPending){Text("Открыть Moondrop Hub Online")};HorizontalDivider();Text("График",style=MaterialTheme.typography.titleMedium);Row(verticalAlignment=Alignment.CenterVertically){Text("Normalize",Modifier.weight(1f));Switch(normalized,{normalized=it;updateAppearance()})};OutlinedButton({normDialog=true}){Text(fmt(normLevel,0)+" dB / "+normFreq+" Hz")};Text("Опорный уровень, не измеренный SPL",style=MaterialTheme.typography.labelSmall);HorizontalDivider();Text("Управление",style=MaterialTheme.typography.titleMedium);Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Автоприменение PEQ");Text(if(autoApply&&autoPaused)"Приостановлено · требуется активная USB-сессия" else "Временное применение после паузы 850 мс",style=MaterialTheme.typography.labelSmall)};Switch(autoApply,{if(it)autoConfirm=true else disableAutoFromUi()},enabled=autoApply||!busy)};Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Относительное движение ползунков");Text("Выкл. — переход к позиции пальца",style=MaterialTheme.typography.labelSmall)};Switch(relativeFaders,{relativeFaders=it;updateAppearance()})};HorizontalDivider();Text("Оформление",style=MaterialTheme.typography.titleMedium)
+                        Text("Устройство",style=MaterialTheme.typography.titleMedium);Text(details);Text(status);Text("Расчёт PEQ: 96 кГц (модель DSP, не частота аудиопотока)",style=MaterialTheme.typography.labelSmall);OutlinedButton({stopAuto();connectionDialog=true;scan(true)},enabled=!busy&&!permissionPending){Text("Поиск устройств")};Row(verticalAlignment=Alignment.CenterVertically){Text("Автопоиск устройств",Modifier.weight(1f));Switch(autoConnect,{autoConnect=it;updateAppearance()})};OutlinedButton({logDialog=true}){Text("USB-журнал / диагностика")};Button({openOnline()},enabled=!busy&&!permissionPending){Text("Открыть Moondrop Hub Online")};HorizontalDivider();Text("График",style=MaterialTheme.typography.titleMedium);Row(verticalAlignment=Alignment.CenterVertically){Text("Normalize",Modifier.weight(1f));Switch(normalized,{normalized=it;updateAppearance()})};OutlinedButton({normDialog=true}){Text(fmt(normLevel,0)+" dB / "+normFreq+" Hz")};Text("Опорный уровень, не измеренный SPL",style=MaterialTheme.typography.labelSmall);HorizontalDivider();Text("Управление",style=MaterialTheme.typography.titleMedium);Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Автоприменение PEQ");Text(if(autoApply&&autoPaused)if(autoFault)"Приостановлено после ошибки · считайте ЦАП заново" else "Приостановлено · требуется активная USB-сессия" else "Временное применение после паузы 850 мс",style=MaterialTheme.typography.labelSmall)};Switch(autoApply,{if(it)autoConfirm=true else disableAutoFromUi()},enabled=autoApply||!busy)};Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Относительное движение ползунков");Text("Выкл. — переход к позиции пальца",style=MaterialTheme.typography.labelSmall)};Switch(relativeFaders,{relativeFaders=it;updateAppearance()})};HorizontalDivider();Text("Оформление",style=MaterialTheme.typography.titleMedium)
                         Choice("Тема",theme,listOf("system" to "Системная","light" to "Светлая","dark" to "Тёмная","amoled" to "AMOLED")){theme=it;updateAppearance()}
                         Choice("Акцент",accentMode,listOf("system" to "Material You","default" to "Стандартный","custom" to "Свой цвет")){accentMode=it;updateAppearance()}
                         if(accentMode=="system"&&Build.VERSION.SDK_INT<31)Text("Android ниже 12: стандартная палитра")

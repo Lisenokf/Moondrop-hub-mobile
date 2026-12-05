@@ -57,6 +57,7 @@ private fun storeCurve(prefs:SharedPreferences,key:String,curve:FrCurve?){
     var working by remember{mutableStateOf(false)}
     var showPre by remember{mutableStateOf(false)}
     var fit by remember{mutableStateOf<FitResult?>(null)}
+    var showFit by remember{mutableStateOf(true)}
     fun imported(uri:Uri?,isTarget:Boolean){
         if(uri==null)return
         working=true
@@ -77,7 +78,8 @@ private fun storeCurve(prefs:SharedPreferences,key:String,curve:FrCurve?){
         Text("Исходное измерение, целевая кривая и результат PEQ",style=MaterialTheme.typography.bodySmall)
         CurveCard("Original FR",a,!working,{openSource.launch(arrayOf("*/*"))},{source=null;fit=null;storeCurve(prefs,"source",null)})
         CurveCard("Target FR",b,!working,{openTarget.launch(arrayOf("*/*"))},{target=null;fit=null;storeCurve(prefs,"target",null)})
-        FrPlot(a,b,state,level,reference,normalized,showPre)
+        val preview=fit?.state?.takeIf{showFit}
+        FrPlot(a,b,preview?:state,level,reference,normalized,showPre,preview!=null)
         Row(verticalAlignment=Alignment.CenterVertically){Text("Учитывать Preamp",Modifier.weight(1f));Switch(showPre,{showPre=it})}
         Text("Global Gain учтён. Normalize выравнивает исходную и целевую кривые по общей опорной частоте, но не измеряет SPL.",style=MaterialTheme.typography.labelSmall)
         HorizontalDivider()
@@ -98,6 +100,7 @@ private fun storeCurve(prefs:SharedPreferences,key:String,curve:FrCurve?){
                 Text("Ошибка формы: ${fmt(result.before,2)} → ${fmt(result.after,2)} дБ RMS")
                 Text("Диапазон ${result.low.roundToInt()}–${result.high.roundToInt()} Гц · опора ${result.reference.roundToInt()} Гц")
                 Text("Preamp ${fmt(result.state.pre,0)} дБ")
+                Row(verticalAlignment=Alignment.CenterVertically){Text("Показать расчёт на графике",Modifier.weight(1f));Switch(showFit,{showFit=it})}
                 result.state.bands.filter{it.type!=0}.forEachIndexed{i,band->Text("${i+1}. PK · ${band.f} Гц · ${fmt(band.g)} дБ · Q ${fmt(band.q,2)}",style=MaterialTheme.typography.bodySmall)}
                 OutlinedButton({load(result.state)},enabled=!busy){Text("Загрузить в DSP")}
             }}
@@ -117,13 +120,13 @@ private fun storeCurve(prefs:SharedPreferences,key:String,curve:FrCurve?){
     }}
 }
 private data class FrTrace(val label:String,val points:List<FrPoint>,val color:Color)
-@Composable private fun FrPlot(source:FrCurve?,target:FrCurve?,state:PeqState,level:Double,reference:Int,normalized:Boolean,showPre:Boolean){
+@Composable private fun FrPlot(source:FrCurve?,target:FrCurve?,state:PeqState,level:Double,reference:Int,normalized:Boolean,showPre:Boolean,preview:Boolean){
     val primary=MaterialTheme.colorScheme.primary;val ink=MaterialTheme.colorScheme.onSurfaceVariant;val grid=MaterialTheme.colorScheme.outlineVariant
     val ref=remember(source,target,reference){
         if(source!=null&&target!=null)runCatching{FrFormat.commonReference(source,target,reference)}.getOrNull()
         else (source?:target)?.let{reference.toDouble().coerceIn(it.low,it.high)}?:reference.toDouble()
     }
-    val curves=remember(source,target,state,level,ref,normalized,showPre,primary){
+    val curves=remember(source,target,state,level,ref,normalized,showPre,primary,preview){
         val trace=mutableListOf<FrTrace>()
         val sourceOffset=if(normalized&&ref!=null)source?.at(ref)?.let{level-it}?:0.0 else 0.0
         val targetOffset=if(normalized&&ref!=null)target?.at(ref)?.let{level-it}?:0.0 else 0.0
@@ -133,7 +136,7 @@ private data class FrTrace(val label:String,val points:List<FrPoint>,val color:C
         val lo=src.first().hz;val hi=src.last().hz
         val sample=(0..400).map{lo*(hi/lo).pow(it/400.0)}.plus(state.bands.map{it.f.toDouble()}.filter{it in lo..hi}).distinct().sorted()
         val eq=sample.map{f->val hz=f.coerceIn(lo,hi);FrPoint(hz,(source?.at(hz)?:if(normalized)level else 0.0)+shift+NativePeq.response(state.bands,hz)+state.global+(if(showPre)state.pre else 0.0))}
-        trace.add(FrTrace("Equalized",eq,primary))
+        trace.add(FrTrace(if(preview)"AutoEQ (черновик)" else "Equalized",eq,primary))
         target?.let{trace.add(FrTrace("Target",it.points.map{p->p.copy(db=p.db+targetOffset)},Color(0xff72cfad)))}
         trace
     }
@@ -161,29 +164,32 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
 @Composable internal fun PresetWorkspace(prefs:SharedPreferences,state:PeqState,busy:Boolean,load:(PeqState)->Unit,encode:(PeqState)->String,decode:(String)->PeqState){
     val ctx=LocalContext.current;val scope=rememberCoroutineScope()
     var message by remember{mutableStateOf("")}
+    var libraryReadable by remember{mutableStateOf(true)}
     var items by remember{mutableStateOf(runCatching{
         val arr=JSONArray(prefs.getString("preset_library_v1","[]"))
         (0 until arr.length()).map{val o=arr.getJSONObject(it);SavedPeq(o.getString("id"),o.getString("name"),decode(o.getJSONObject("state").toString()))}
-    }.getOrElse{message="Ошибка чтения библиотеки";emptyList()})}
+    }.getOrElse{libraryReadable=false;message="Ошибка чтения библиотеки. Перезапись заблокирована.";emptyList()})}
     var io by remember{mutableStateOf(false)}
     var naming by remember{mutableStateOf(false)}
     var rename by remember{mutableStateOf<SavedPeq?>(null)}
     var deleting by remember{mutableStateOf<SavedPeq?>(null)}
     var exportData by remember{mutableStateOf("")}
     fun store(next:List<SavedPeq>){
+        check(libraryReadable){"Библиотека недоступна для записи"}
         require(next.size<=100){"Не более 100 пресетов"}
         val arr=JSONArray();next.forEach{arr.put(JSONObject().put("id",it.id).put("name",it.name).put("state",JSONObject(encode(it.state))))}
         check(prefs.edit().putString("preset_library_v1",arr.toString()).commit()){"Не удалось сохранить библиотеку"}
         items=next
     }
     fun validate(s:PeqState):PeqState{require(s.bands.all{it.type==0||runCatching{NativeWrite.canonical(it)}.isSuccess}){"Неподдерживаемые параметры фильтра"};NativeWrite.plan(NativePeq.defaults(),s);return s}
-    val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+    val importPreset=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null){io=true;scope.launch{
             try{
                 val (name,raw)=withContext(Dispatchers.IO){ctx.readLocal(uri)}
                 val json=raw.trimStart('\uFEFF',' ','\n','\r','\t').startsWith("{")
                 val preset=if(json){
-                    val j=JSONObject(raw.trimStart('\uFEFF'))
+                    val j=JSONObject(raw.trimStart('\uFEFF',' ','\n','\r','\t'))
+                    require(!j.has("format")||j.optString("format")=="hub-mobile-peq-v1"){"Неизвестный формат JSON"}
                     val obj=j.optJSONObject("state")?:j
                     SavedPeq(UUID.randomUUID().toString(),j.optString("name",name.substringBeforeLast('.')).take(80),validate(decode(obj.toString())))
                 }else SavedPeq(UUID.randomUUID().toString(),name.substringBeforeLast('.').take(80),PeqTextFormat.parse(raw,state.global))
@@ -204,7 +210,7 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
         Text("Пресеты",style=MaterialTheme.typography.titleLarge)
         Text("Библиотека на устройстве · ${items.size}/100",style=MaterialTheme.typography.bodySmall)
         Button({rename=null;naming=true},enabled=!busy&&!io,modifier=Modifier.fillMaxWidth()){Text("Сохранить текущий PEQ")}
-        OutlinedButton({import.launch(arrayOf("*/*"))},enabled=!busy&&!io,modifier=Modifier.fillMaxWidth()){Text("Импорт из файла")}
+        OutlinedButton({importPreset.launch(arrayOf("*/*"))},enabled=!busy&&!io,modifier=Modifier.fillMaxWidth()){Text("Импорт из файла")}
         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){OutlinedButton({json("HubMobile",state)},enabled=!io,modifier=Modifier.weight(1f)){Text("Экспорт JSON")};OutlinedButton({text("AutoEQ",state)},enabled=!io,modifier=Modifier.weight(1f)){Text("Экспорт TXT")}}
         if(io)LinearProgressIndicator(Modifier.fillMaxWidth())
         items.asReversed().forEach{item->

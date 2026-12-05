@@ -4,7 +4,7 @@ import kotlin.math.*
 
 internal data class FrPoint(val hz:Double,val db:Double)
 internal data class FrCurve(val name:String,val points:List<FrPoint>){
-    init {require(points.size>=2&&points.size<=10000&&points.zipWithNext().all{(a,b)->a.hz<b.hz})}
+    init {require(points.size>=2&&points.size<=10000&&points.all{it.hz.isFinite()&&it.hz in 20.0..20000.0&&it.db.isFinite()}&&points.zipWithNext().all{(a,b)->a.hz<b.hz})}
     val low get()=points.first().hz
     val high get()=points.last().hz
     fun at(hz:Double):Double?{
@@ -51,7 +51,7 @@ internal object LocalAutoEq{
         val ref=reference.toDouble().coerceIn(lo,hi)
         val f=DoubleArray(96){lo*(hi/lo).pow(it/95.0)}
         val offset=target.at(ref)!!-source.at(ref)!!
-        val residual=DoubleArray(f.size){(target.at(f[it].coerceIn(lo,hi))!!-source.at(f[it].coerceIn(lo,hi))!!-offset).coerceIn(-24.0,24.0)}
+        val residual=DoubleArray(f.size){target.at(f[it].coerceIn(lo,hi))!!-source.at(f[it].coerceIn(lo,hi))!!-offset}
         fun rms(v:DoubleArray)=sqrt(v.sumOf{it*it}/v.size)
         val before=rms(residual)
         val bands=mutableListOf<Band>()
