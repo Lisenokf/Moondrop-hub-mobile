@@ -47,7 +47,6 @@ gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`. На Windows можно использовать `build-windows.ps1`. Проект также открывается в Android Studio.
 
-GitHub Actions проверяет JS-мост и нативные тесты, собирает APK и сверяет постоянный сертификат. Для подписанной сборки используются репозиторные секреты `HUB_SIGNING_KEYSTORE` и `HUB_SIGNING_PASSWORD`; не публикуйте приватный ключ.
 
 ## Технологии и источники
 
