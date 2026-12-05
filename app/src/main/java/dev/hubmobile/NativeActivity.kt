@@ -106,7 +106,9 @@ class NativeActivity:ComponentActivity(){
     }
     private fun read(d:UsbDevice){
         if(busy||gone||!foreground||!usb.hasPermission(d))return
-        stopAuto();verifiedPlan=null;flashSections=NativeWrite.FlashSections()
+        stopAuto()
+        val priorHardware=lastHardware;val priorVerified=verifiedPlan;val priorFlash=flashSections;val sameDevice=deviceKey==d.deviceName
+        verifiedPlan=null;flashSections=NativeWrite.FlashSections()
         if(dirty)save("recovery")
         val token=++generation;busy=true;connected=false;status="Считывание PEQ…";deviceKey=d.deviceName
         worker.execute{
@@ -119,7 +121,7 @@ class NativeActivity:ComponentActivity(){
                     Thread.sleep(350)
                     attempt()
                 }
-                runOnUiThread{if(!gone&&token==generation){busy=false;if(usb.deviceList.containsKey(d.deviceName)&&usb.hasPermission(d)){state=result.state;lastHardware=result;history.clear();historyVersion++;dirty=false;connected=true;details="FW "+result.firmware+" · слот "+result.slot;status="Считано 8 фильтров";connectionDialog=false;val pending=prefs.getString("pending_flash",null);if(pending!=null&&(prefs.getBoolean("pending_flash_detached",false)||prefs.getString("pending_flash_device",null)!=d.deviceName)){status=if(runCatching{NativeWrite.sameState(decode(pending),result.state)}.getOrDefault(false))"Настройки совпали после переподключения" else "После переподключения параметры отличаются";prefs.edit().remove("pending_flash").remove("pending_flash_device").remove("pending_flash_detached").apply()}}else status="ЦАП отключён"}}
+                runOnUiThread{if(!gone&&token==generation){busy=false;if(usb.deviceList.containsKey(d.deviceName)&&usb.hasPermission(d)){state=result.state;lastHardware=result;history.clear();historyVersion++;dirty=false;connected=true;if(sameDevice&&priorHardware!=null&&priorVerified!=null&&priorHardware.slot==result.slot&&priorHardware.firmware==result.firmware&&NativeWrite.sameState(priorHardware.state,result.state)&&runCatching{NativeWrite.verify(priorVerified,result)}.isSuccess){verifiedPlan=priorVerified;flashSections=priorFlash};details="FW "+result.firmware+" · слот "+result.slot;status="Считано 8 фильтров";connectionDialog=false;val pending=prefs.getString("pending_flash",null);if(pending!=null&&(prefs.getBoolean("pending_flash_detached",false)||prefs.getString("pending_flash_device",null)!=d.deviceName)){status=if(runCatching{NativeWrite.sameState(decode(pending),result.state)}.getOrDefault(false))"Настройки совпали после переподключения" else "После переподключения параметры отличаются";prefs.edit().remove("pending_flash").remove("pending_flash_device").remove("pending_flash_detached").apply()}}else status="ЦАП отключён"}}
             }catch(e:Exception){log("Read: "+e);runOnUiThread{if(!gone&&token==generation){busy=false;connected=false;status=e.message?:"Ошибка чтения"}}}
         }
     }
@@ -150,7 +152,7 @@ class NativeActivity:ComponentActivity(){
         val d=selectedDevice()?:return
         if(!connected||busy||permissionPending||gone||!foreground||!usb.hasPermission(d))return
         val previous=verifiedPlan
-        if(persist&&previous==null&&!dirty)return
+        if(persist&&!flashSections.changed&&!dirty)return
         cancelAuto();history.boundary()
         val baseline=lastHardware?:return
         val wanted=state;val token=++generation
@@ -162,8 +164,9 @@ class NativeActivity:ComponentActivity(){
                 fun progress(s:String){runOnUiThread{if(!gone&&token==generation)status=s}}
                 val guard={ !gone&&foreground&&generation==token&&usb.deviceList.containsKey(d.deviceName)&&usb.hasPermission(d) }
                 var sections=priorSections
+                var pendingVerification:Pair<ReadResult,NativeWrite.Plan>?=null
                 log(if(persist)"BEGIN MANUAL FLASH" else "BEGIN VOLATILE APPLY (NO FLASH)")
-                val result=NativeUsb(usb,d,::log,true,guard,flashAllowed=persist).use{session->
+                val result=try{NativeUsb(usb,d,::log,true,guard,flashAllowed=persist).use{session->
                     Thread.sleep(200)
                     val tentative=NativeWrite.plan(baseline.state,wanted)
                     // Live preview does not read all eight filters or firmware every time.
@@ -180,9 +183,11 @@ class NativeActivity:ComponentActivity(){
                         }
                         mayHaveWritten=true
                         session.apply(plan,old.state,::progress)
+                        pendingVerification=old to plan
                         progress("Проверка временных изменений…")
                         actual=session.readChanged(old,plan,::progress)
                         NativeWrite.verify(plan,actual)
+                        pendingVerification=null
                         verified=plan
                         sections=sections.plus(plan)
                     }else if(previous!=null&&persist){
@@ -195,10 +200,24 @@ class NativeActivity:ComponentActivity(){
                         session.persist(sections)
                     }
                     actual to verified
+                }}catch(e:NativeUsb.ReadTimeout){
+                    val pending=pendingVerification?:throw e
+                    // A completed set of writes can be verified without issuing it again.
+                    log("Volatile readback timeout: reopen read-only HID; never replay writes")
+                    Thread.sleep(500)
+                    val checked=NativeUsb(usb,d,::log,false,guard).use{Thread.sleep(250);it.readChanged(pending.first,pending.second,::progress)}
+                    NativeWrite.verify(pending.second,checked)
+                    sections=sections.plus(pending.second)
+                    if(persist){
+                        // No flash was sent yet. A separate explicit tap may save the verified state.
+                        log("Manual save deferred after recovered preview; no flash sent")
+                    }
+                    checked to pending.second
                 }
                 // Reopen HID for full readback after flash. This is a read-only session.
                 // Retry a failed read session once; flash is never resent.
-                val finalResult=if(persist&&sections.changed){
+                val savedNow=persist&&sections.changed&&pendingVerification==null
+                val finalResult=if(savedNow){
                     progress("Повторное чтение после сохранения…")
                     fun reread():ReadResult=NativeUsb(usb,d,::log,false,guard).use{Thread.sleep(350);it.readAll(::progress)}
                     val after=try{reread()}catch(e:NativeUsb.ReadTimeout){log("Flash readback timeout; reopen once");Thread.sleep(500);reread()}
@@ -212,7 +231,7 @@ class NativeActivity:ComponentActivity(){
 
                 runOnUiThread{if(!gone&&token==generation){
                     busy=false;state=finalResult.first.state;lastHardware=finalResult.first;dirty=false;connected=true;verifiedPlan=finalResult.second;flashSections=sections
-                    status=if(persist)"Сохранено, повторное чтение совпало. Flash проверь после переподключения." else if(finalResult.second!=null)"Временно применено. Flash не записана." else "Изменений нет"
+                    status=if(savedNow)"Сохранено, повторное чтение совпало. Flash проверь после переподключения." else if(persist&&pendingVerification!=null)"Временная запись проверена после повтора. Нажми «Сохранить» ещё раз." else if(finalResult.second!=null)"Временно применено. Flash не записана." else "Изменений нет"
                 }}
             }catch(e:Exception){log("Write: "+e);runOnUiThread{if(!gone&&token==generation){busy=false;stopAuto();if(mayHaveWritten){verifiedPlan=null;flashSections=NativeWrite.FlashSections();connected=false;lastHardware=null};status=(if(mayHaveWritten)"Запись не подтверждена. Считай ЦАП заново. " else "Запись отменена. ")+(e.message?:"Ошибка USB")}}}
         }

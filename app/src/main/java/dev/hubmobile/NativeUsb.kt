@@ -7,6 +7,7 @@ import java.io.IOException
 
 /** Scoped HID session. Writes require explicit opt-in and typed packets. */
 class NativeUsb(manager:UsbManager,d:UsbDevice,private val log:(String)->Unit,private val writeAllowed:Boolean=false,private val guard:()->Boolean={true},private val flashAllowed:Boolean=false):Closeable {
+    private class TransferError(val count:Int):IOException("USB transfer "+count)
     class ReadTimeout(val sub:Int,val index:Int):IOException("Нет ответа: "+sub+if(sub==9)" / полоса "+(index+1)else "")
     init {require(d.vendorId==DeviceProfile.VID&&d.productId==DeviceProfile.PID)}
     private val conn=manager.openDevice(d)?:throw IOException("openDevice failed")
@@ -35,7 +36,7 @@ class NativeUsb(manager:UsbManager,d:UsbDevice,private val log:(String)->Unit,pr
         val out=output
         val n=if(out!=null)conn.bulkTransfer(out,b,b.size,1200)else conn.controlTransfer(0x21,9,0x024b,iface!!.id,b,b.size,1200)
         log("TX "+MainActivity.hex(b,b.size)+" result="+n)
-        if(n!=b.size)throw IOException("USB transfer "+n)
+        if(n!=b.size)throw TransferError(n)
     }
     private fun read(sub:Int,index:Int=0):ByteArray {
         val ep=input?:throw IOException("No input")
@@ -44,7 +45,7 @@ class NativeUsb(manager:UsbManager,d:UsbDevice,private val log:(String)->Unit,pr
         for(attempt in 1..3){
             if(!guard())throw IOException("USB-сессия остановлена")
             if(attempt>1){log("Read retry "+attempt+" sub="+sub+" index="+index);SystemClock.sleep(250L*attempt)}
-            send(NativePeq.packet(sub,index))
+            try{send(NativePeq.packet(sub,index))}catch(e:TransferError){log("Read TX failed: "+e.count);continue}
             val deadline=SystemClock.elapsedRealtime()+1800
             while(SystemClock.elapsedRealtime()<deadline){
                 if(!guard())throw IOException("USB-сессия остановлена")

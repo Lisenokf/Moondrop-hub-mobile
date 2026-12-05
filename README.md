@@ -1,6 +1,6 @@
 # Hub Mobile — 0.12.0-alpha Native
 
-Volatile auto apply cannot issue flash commands at transport level. Changed-field preflight and verification for preview; full snapshot for explicit save. Match band index on reads, up to three read attempts, paced HID exchanges, separate read-only session after manual flash; never replay write or flash. Save only changed flash sections (PEQ bands vs gain/preamp offset, per reverse engineered protocol). Global gain integer −18…0 dB and editor/write Q 0.1…10, per user hardware feedback. Broad decoder retained for legacy values. Shelf/Q2.30 checks still apply. Physical timing and persistent behavior require device testing. Signed builds retain v0.9 certificate.
+Volatile auto apply cannot issue flash commands at transport level. Changed-field preflight and verification for preview; full snapshot for explicit save. Match band index on reads, up to three read attempts, paced HID exchanges, separate read-only session after manual flash; never replay write or flash. If a completed volatile write loses readback, reopen read-only HID for targeted verification; a manual save is deferred to another explicit tap in that case. Save only changed flash sections (PEQ bands vs gain/preamp offset, per reverse engineered protocol). Global gain integer −18…0 dB and editor/write Q 0.1…10, per user hardware feedback. Broad decoder retained for legacy values. Shelf/Q2.30 checks still apply. Physical timing and persistent behavior require device testing. Signed builds retain v0.9 certificate.
 
 # Hub Mobile — 0.11.0-alpha Native
 
