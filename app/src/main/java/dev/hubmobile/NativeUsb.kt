@@ -54,17 +54,20 @@ class NativeUsb(manager:UsbManager,d:UsbDevice,private val log:(String)->Unit,pr
         val bands=raw.mapIndexed{i,b->NativePeq.band(b,i)}
         return ReadResult(PeqState(bands,pre,global),firmware,slot,raw)
     }
-    fun apply(plan:NativeWrite.Plan,progress:(String)->Unit){
+    fun apply(plan:NativeWrite.Plan,old:PeqState,progress:(String)->Unit){
         require(writeAllowed)
         // Attenuate first, then filters, then any gain increases. No flash here.
-        for(b in listOfNotNull(plan.pre,plan.global).filter{NativePeq.s16(it,4)<=0}){send(b);SystemClock.sleep(60)}
+        val gains=listOfNotNull(plan.pre?.let{it to old.pre},plan.global?.let{it to old.global})
+        fun decreasing(b:Pair<ByteArray,Double>)=NativePeq.s16(b.first,4)/256.0<=b.second
+        for((b,_) in gains.filter{decreasing(it)}){send(b);SystemClock.sleep(60)}
         for((i,b) in plan.bands){progress("Запись полосы "+(i+1)+" / 8");send(b);SystemClock.sleep(40);send(NativeWrite.activate(i));SystemClock.sleep(70)}
-        for(b in listOfNotNull(plan.pre,plan.global).filter{NativePeq.s16(it,4)>0}){send(b);SystemClock.sleep(60)}
+        for((b,_) in gains.filter{!decreasing(it)}){send(b);SystemClock.sleep(60)}
     }
     fun persist(plan:NativeWrite.Plan){
         require(writeAllowed&&plan.changed)
-        if(plan.eqChanged){send(NativeWrite.flash(true));SystemClock.sleep(400)}
-        if(plan.global!=null){send(NativeWrite.flash(false));SystemClock.sleep(400)}
+        // Explicit save persists the entire verified state, including prior volatile applies.
+        send(NativeWrite.flash(true));SystemClock.sleep(400)
+        send(NativeWrite.flash(false));SystemClock.sleep(400)
     }
     override fun close(){try{iface?.let{conn.releaseInterface(it)}}finally{conn.close()}}
 }

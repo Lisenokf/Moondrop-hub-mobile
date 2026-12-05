@@ -43,6 +43,7 @@ jobs:
           printf '%s\n' "$report"
           actual=$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
           [[ "$actual" == "$expected" ]] || { echo "::error::Signing certificate mismatch"; exit 1; }
+          [[ "$actual" == "4f35a41e93deb681651ac487c2bd4634c835f36206acd09bc5f190e66b702000" ]] || { echo "::error::Permanent certificate differs from v0.9"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: Hub-Mobile-alpha-debug
