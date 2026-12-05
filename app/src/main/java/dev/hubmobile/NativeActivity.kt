@@ -45,6 +45,7 @@ class NativeActivity:ComponentActivity(){
     private var deviceKey:String?=null
     private var dirty by mutableStateOf(false)
     private var verifiedPlan by mutableStateOf<NativeWrite.Plan?>(null)
+    private var flashSections=NativeWrite.FlashSections()
     private var lastHardware:ReadResult?=null
     private val history=PeqHistory()
     private var historyVersion by mutableIntStateOf(0)
@@ -52,7 +53,7 @@ class NativeActivity:ComponentActivity(){
     private val autoHandler=Handler(Looper.getMainLooper())
     private val autoTask=Runnable{if(autoApply&&dirty&&!busy&&connected&&foreground&&!connectionDialog)writeDevice(false)}
     private fun cancelAuto(){autoHandler.removeCallbacks(autoTask)}
-    private fun queueAuto(){cancelAuto();if(autoApply&&dirty&&connected&&!busy&&foreground&&!connectionDialog)autoHandler.postDelayed(autoTask,650)}
+    private fun queueAuto(){cancelAuto();if(autoApply&&dirty&&connected&&!busy&&foreground&&!connectionDialog)autoHandler.postDelayed(autoTask,850)}
     private fun stopAuto(){cancelAuto();autoApply=false}
     private var normalized by mutableStateOf(true)
     private var normLevel by mutableStateOf(60.0)
@@ -105,16 +106,16 @@ class NativeActivity:ComponentActivity(){
     }
     private fun read(d:UsbDevice){
         if(busy||gone||!foreground||!usb.hasPermission(d))return
-        stopAuto();verifiedPlan=null
+        stopAuto();verifiedPlan=null;flashSections=NativeWrite.FlashSections()
         if(dirty)save("recovery")
         val token=++generation;busy=true;connected=false;status="Считывание PEQ…";deviceKey=d.deviceName
         worker.execute{
             try{
                 fun attempt():ReadResult=NativeUsb(usb,d,::log).use{session->Thread.sleep(150);session.readAll{p->runOnUiThread{if(!gone&&token==generation)status=p}}}
                 val result=try{attempt()}catch(e:NativeUsb.ReadTimeout){
-                    if(e.sub!=12||!usb.deviceList.containsKey(d.deviceName)||!usb.hasPermission(d))throw e
-                    log("Firmware timeout: reopening HID once")
-                    runOnUiThread{if(!gone&&token==generation)status="Повтор чтения прошивки…"}
+                    if(!usb.deviceList.containsKey(d.deviceName)||!usb.hasPermission(d))throw e
+                    log("Read timeout: reopening HID once")
+                    runOnUiThread{if(!gone&&token==generation)status="Повтор чтения USB…"}
                     Thread.sleep(350)
                     attempt()
                 }
@@ -126,7 +127,7 @@ class NativeActivity:ComponentActivity(){
         when(i.action){
             perm->{if(!permissionPending)return;permissionPending=false;val d=selectedDevice();if(d!=null&&usb.hasPermission(d)){if(foreground)read(d)else resumePermission=true}else status="USB-доступ не предоставлен"}
             UsbManager.ACTION_USB_DEVICE_ATTACHED->{if(foreground){if(autoConnect&&!connected)connectionDialog=true;scan()}}
-            UsbManager.ACTION_USB_DEVICE_DETACHED->{if(deviceKey!=null&&!usb.deviceList.containsKey(deviceKey)){stopAuto();history.clear();historyVersion++;generation++;busy=false;permissionPending=false;connected=false;verifiedPlan=null;lastHardware=null;if(prefs.contains("pending_flash"))prefs.edit().putBoolean("pending_flash_detached",true).apply();deviceKey=null;status="ЦАП отключён";details="USB • только чтение";if(autoConnect&&foreground)connectionDialog=true};scan()}
+            UsbManager.ACTION_USB_DEVICE_DETACHED->{if(deviceKey!=null&&!usb.deviceList.containsKey(deviceKey)){stopAuto();history.clear();historyVersion++;generation++;busy=false;permissionPending=false;connected=false;verifiedPlan=null;flashSections=NativeWrite.FlashSections();lastHardware=null;if(prefs.contains("pending_flash"))prefs.edit().putBoolean("pending_flash_detached",true).apply();deviceKey=null;status="ЦАП отключён";details="USB • только чтение";if(autoConnect&&foreground)connectionDialog=true};scan()}
         }
     }}
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
@@ -143,7 +144,7 @@ class NativeActivity:ComponentActivity(){
     }
     override fun onStop(){foreground=false;stopAuto();super.onStop()}
     override fun onDestroy(){stopAuto();gone=true;generation++;try{unregisterReceiver(receiver)}catch(_:Exception){};worker.shutdown();super.onDestroy()}
-    private fun openOnline(){if(busy||permissionPending)return;stopAuto();connected=false;verifiedPlan=null;lastHardware=null;returnOnline=true;status="Онлайн-режим";startActivity(Intent(this,MainActivity::class.java))}
+    private fun openOnline(){if(busy||permissionPending)return;stopAuto();connected=false;verifiedPlan=null;flashSections=NativeWrite.FlashSections();lastHardware=null;returnOnline=true;status="Онлайн-режим";startActivity(Intent(this,MainActivity::class.java))}
     private fun updateAppearance(){prefs.edit().putString("theme",theme).putString("accentMode",accentMode).putString("accentHex",accentHex).putBoolean("multi",multi).putBoolean("autoConnect",autoConnect).putBoolean("relativeFaders",relativeFaders).putBoolean("normalized",normalized).putString("normLevel",normLevel.toString()).putInt("normFreq",normFreq).apply()}
     private fun writeDevice(persist:Boolean){
         val d=selectedDevice()?:return
@@ -153,53 +154,67 @@ class NativeActivity:ComponentActivity(){
         cancelAuto();history.boundary()
         val baseline=lastHardware?:return
         val wanted=state;val token=++generation
+        val priorSections=flashSections
         busy=true;status=if(persist)"Проверка перед сохранением…" else "Чтение перед записью…"
         worker.execute{
             var mayHaveWritten=false
             try{
                 fun progress(s:String){runOnUiThread{if(!gone&&token==generation)status=s}}
                 val guard={ !gone&&foreground&&generation==token&&usb.deviceList.containsKey(d.deviceName)&&usb.hasPermission(d) }
-                val result=NativeUsb(usb,d,::log,true,guard).use{session->
-                    Thread.sleep(150)
-                    val old=session.readAll(::progress)
+                var sections=priorSections
+                log(if(persist)"BEGIN MANUAL FLASH" else "BEGIN VOLATILE APPLY (NO FLASH)")
+                val result=NativeUsb(usb,d,::log,true,guard,flashAllowed=persist).use{session->
+                    Thread.sleep(200)
+                    val tentative=NativeWrite.plan(baseline.state,wanted)
+                    // Live preview does not read all eight filters or firmware every time.
+                    val old=if(persist)session.readAll(::progress) else session.readChanged(baseline,tentative,::progress)
                     require(old.slot==NativeWrite.SLOT){"Активируйте пользовательский слот 7 в оригинальном Hub"}
                     require(old.firmware==baseline.firmware&&old.slot==baseline.slot&&NativeWrite.sameState(old.state,baseline.state)){"Настройки ЦАП изменились. Считай устройство заново."}
                     val plan=NativeWrite.plan(old.state,wanted)
                     var actual=old
                     var verified=previous
                     if(plan.changed){
-                        // Preserve the original hardware state across repeated auto applies.
                         if(previous==null){
                             val raw=JSONArray().apply{old.rawBands.forEach{put(android.util.Base64.encodeToString(it,android.util.Base64.NO_WRAP))}}
                             check(prefs.edit().putString("hardware_backup",encode(old.state)).putString("hardware_backup_raw",raw.toString()).commit()){"Не удалось создать резервную копию"}
                         }
                         mayHaveWritten=true
                         session.apply(plan,old.state,::progress)
-                        progress("Проверка записи…")
-                        actual=session.readAll(::progress)
+                        progress("Проверка временных изменений…")
+                        actual=session.readChanged(old,plan,::progress)
                         NativeWrite.verify(plan,actual)
                         verified=plan
-                    }else if(previous!=null){
+                        sections=sections.plus(plan)
+                    }else if(previous!=null&&persist){
                         NativeWrite.verify(previous,old)
                     }
-                    if(persist&&verified!=null){
+                    if(persist&&sections.changed){
                         check(prefs.edit().putString("pending_flash",encode(actual.state)).putString("pending_flash_device",d.deviceName).putBoolean("pending_flash_detached",false).commit()){"Не удалось сохранить ожидаемый пресет"}
                         mayHaveWritten=true
                         progress("Сохранение в память ЦАП…")
-                        session.persist(verified)
-                        progress("Повторное чтение после сохранения…")
-                        val after=session.readAll(::progress)
-                        NativeWrite.verify(verified,after)
-                        require(NativeWrite.sameState(actual.state,after.state)){"Настройки после сохранения отличаются"}
-                        after to null
-                    }else actual to verified
-
+                        session.persist(sections)
+                    }
+                    actual to verified
                 }
+                // Reopen HID for full readback after flash. This is a read-only session.
+                // Retry a failed read session once; flash is never resent.
+                val finalResult=if(persist&&sections.changed){
+                    progress("Повторное чтение после сохранения…")
+                    fun reread():ReadResult=NativeUsb(usb,d,::log,false,guard).use{Thread.sleep(350);it.readAll(::progress)}
+                    val after=try{reread()}catch(e:NativeUsb.ReadTimeout){log("Flash readback timeout; reopen once");Thread.sleep(500);reread()}
+                    require(after.slot==NativeWrite.SLOT&&NativeWrite.sameState(result.first.state,after.state)){"Настройки после сохранения отличаются"}
+                    result.second?.let{NativeWrite.verify(it,after)}
+                    require(result.first.rawBands.indices.all{i->result.first.rawBands[i].copyOfRange(8,28).contentEquals(after.rawBands[i].copyOfRange(8,28))}){"Коэффициенты после сохранения отличаются"}
+                    sections=NativeWrite.FlashSections()
+                    after to null
+                }else result
+                log(if(persist)"END MANUAL FLASH" else "END VOLATILE APPLY")
+
                 runOnUiThread{if(!gone&&token==generation){
-                    busy=false;state=result.first.state;lastHardware=result.first;dirty=false;connected=true;verifiedPlan=result.second
-                    status=if(persist)"Сохранено, повторное чтение совпало. Flash проверь после переподключения." else if(result.second!=null)"Применено и проверено. Flash ещё не записана." else "Изменений нет"
+                    busy=false;state=finalResult.first.state;lastHardware=finalResult.first;dirty=false;connected=true;verifiedPlan=finalResult.second;flashSections=sections
+                    status=if(persist)"Сохранено, повторное чтение совпало. Flash проверь после переподключения." else if(finalResult.second!=null)"Временно применено. Flash не записана." else "Изменений нет"
                 }}
-            }catch(e:Exception){log("Write: "+e);runOnUiThread{if(!gone&&token==generation){busy=false;stopAuto();if(mayHaveWritten){verifiedPlan=null;connected=false;lastHardware=null};status=(if(mayHaveWritten)"Запись не подтверждена. Считай ЦАП заново. " else "Запись отменена. ")+(e.message?:"Ошибка USB")}}}
+            }catch(e:Exception){log("Write: "+e);runOnUiThread{if(!gone&&token==generation){busy=false;stopAuto();if(mayHaveWritten){verifiedPlan=null;flashSections=NativeWrite.FlashSections();connected=false;lastHardware=null};status=(if(mayHaveWritten)"Запись не подтверждена. Считай ЦАП заново. " else "Запись отменена. ")+(e.message?:"Ошибка USB")}}}
         }
     }
     @Composable private fun ThemeContent(){
@@ -240,13 +255,13 @@ class NativeActivity:ComponentActivity(){
                     1->Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text("FR Lines",style=MaterialTheme.typography.titleLarge);Text("Flat и Flat (Equalized). Импорт измерений, Target и AutoEQ ещё не реализованы.");Graph(state,selected,false,if(norm!=null)10f else 12f,multi,Modifier.fillMaxWidth().weight(1f),{_,_->},{},norm)}
                     2->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){Text("Локальные пресеты",style=MaterialTheme.typography.titleLarge);Text("Черновики сохраняются только в приложении.");Button({save("draft");status="Черновик сохранён"}){Text("Сохранить черновик")};OutlinedButton({load("draft")}){Text("Загрузить черновик")};OutlinedButton({load("recovery")}){Text("Восстановить до чтения")};Text(status);OutlinedButton({load("hardware_backup")},enabled=!busy&&prefs.contains("hardware_backup")){Text("Загрузить резервную копию ЦАП")};Text("Импорт и экспорт появятся в следующей версии.")}
                     else->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                        Text("Устройство",style=MaterialTheme.typography.titleMedium);Text(details);Text(status);Text("Расчёт PEQ: 96 кГц (модель DSP, не частота аудиопотока)",style=MaterialTheme.typography.labelSmall);OutlinedButton({connectionDialog=true;scan(true)},enabled=!busy&&!permissionPending){Text("Поиск устройств")};Row(verticalAlignment=Alignment.CenterVertically){Text("Автопоиск устройств",Modifier.weight(1f));Switch(autoConnect,{autoConnect=it;updateAppearance()})};OutlinedButton({logDialog=true}){Text("USB-журнал / диагностика")};Button({openOnline()},enabled=!busy&&!permissionPending){Text("Открыть Moondrop Hub Online")};HorizontalDivider();Text("График",style=MaterialTheme.typography.titleMedium);Row(verticalAlignment=Alignment.CenterVertically){Text("Normalize",Modifier.weight(1f));Switch(normalized,{normalized=it;updateAppearance()})};OutlinedButton({normDialog=true}){Text(fmt(normLevel,0)+" dB / "+normFreq+" Hz")};Text("Опорный уровень, не измеренный SPL",style=MaterialTheme.typography.labelSmall);HorizontalDivider();Text("Управление",style=MaterialTheme.typography.titleMedium);Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Автоприменение PEQ");Text("После паузы 650 мс, без записи во flash",style=MaterialTheme.typography.labelSmall)};Switch(autoApply,{if(it)autoConfirm=true else stopAuto()},enabled=connected&&!busy)};Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Относительное движение ползунков");Text("Выкл. — переход к позиции пальца",style=MaterialTheme.typography.labelSmall)};Switch(relativeFaders,{relativeFaders=it;updateAppearance()})};HorizontalDivider();Text("Оформление",style=MaterialTheme.typography.titleMedium)
+                        Text("Устройство",style=MaterialTheme.typography.titleMedium);Text(details);Text(status);Text("Расчёт PEQ: 96 кГц (модель DSP, не частота аудиопотока)",style=MaterialTheme.typography.labelSmall);OutlinedButton({connectionDialog=true;scan(true)},enabled=!busy&&!permissionPending){Text("Поиск устройств")};Row(verticalAlignment=Alignment.CenterVertically){Text("Автопоиск устройств",Modifier.weight(1f));Switch(autoConnect,{autoConnect=it;updateAppearance()})};OutlinedButton({logDialog=true}){Text("USB-журнал / диагностика")};Button({openOnline()},enabled=!busy&&!permissionPending){Text("Открыть Moondrop Hub Online")};HorizontalDivider();Text("График",style=MaterialTheme.typography.titleMedium);Row(verticalAlignment=Alignment.CenterVertically){Text("Normalize",Modifier.weight(1f));Switch(normalized,{normalized=it;updateAppearance()})};OutlinedButton({normDialog=true}){Text(fmt(normLevel,0)+" dB / "+normFreq+" Hz")};Text("Опорный уровень, не измеренный SPL",style=MaterialTheme.typography.labelSmall);HorizontalDivider();Text("Управление",style=MaterialTheme.typography.titleMedium);Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Автоприменение PEQ");Text("Временное применение после паузы 850 мс",style=MaterialTheme.typography.labelSmall)};Switch(autoApply,{if(it)autoConfirm=true else stopAuto()},enabled=connected&&!busy)};Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Относительное движение ползунков");Text("Выкл. — переход к позиции пальца",style=MaterialTheme.typography.labelSmall)};Switch(relativeFaders,{relativeFaders=it;updateAppearance()})};HorizontalDivider();Text("Оформление",style=MaterialTheme.typography.titleMedium)
                         Choice("Тема",theme,listOf("system" to "Системная","light" to "Светлая","dark" to "Тёмная","amoled" to "AMOLED")){theme=it;updateAppearance()}
                         Choice("Акцент",accentMode,listOf("system" to "Material You","default" to "Стандартный","custom" to "Свой цвет")){accentMode=it;updateAppearance()}
                         if(accentMode=="system"&&Build.VERSION.SDK_INT<31)Text("Android ниже 12: стандартная палитра")
                         if(accentMode=="custom"){Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){listOf("#80CBB2","#729DF5","#BA9BEF","#EE95AC","#EFAA72","#D9CE7A").forEach{hex->Box(Modifier.size(35.dp).clip(RoundedCornerShape(18.dp)).background(Color(android.graphics.Color.parseColor(hex))).clickable{accentHex=hex;updateAppearance()}.semantics{contentDescription=hex})}};var value by remember(accentHex){mutableStateOf(accentHex)};OutlinedTextField(value,{value=it},label={Text("HEX")},singleLine=true);TextButton({if(Regex("#[0-9a-fA-F]{6}").matches(value)){accentHex=value;updateAppearance()}}){Text("Применить цвет")}}
                         Row(verticalAlignment=Alignment.CenterVertically){Text("Разные цвета полос",Modifier.weight(1f));Switch(multi,{multi=it;updateAppearance()})}
-                        Text("Hub Mobile 0.11 Native · экспериментальная запись",style=MaterialTheme.typography.labelSmall)
+                        Text("Hub Mobile 0.12 Native · экспериментальная запись",style=MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -263,7 +278,7 @@ class NativeActivity:ComponentActivity(){
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().height(57.dp)){labels.forEachIndexed{i,label->val col=if(tab==i)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant;Column(Modifier.weight(1f).fillMaxHeight().clickable{tab=i}.semantics{role=Role.Tab;this.selected=tab==i},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){NavGlyph(i,col,Modifier.size(24.dp));Text(label,color=col,fontSize=10.sp)}}}
         }
-        if(autoConfirm)AlertDialog(onDismissRequest={autoConfirm=false},title={Text("Включить автоприменение?")},text={Text("Изменения будут отправляться в ЦАП после паузы редактирования. Вынь наушники из ушей или снизь громкость перед экспериментом. Flash сохраняется только отдельной кнопкой. Режим сбрасывается при отключении или выходе.")},confirmButton={TextButton({autoConfirm=false;autoApply=true;queueAuto()}){Text("Включить")}},dismissButton={TextButton({autoConfirm=false}){Text("Отмена")}})
+        if(autoConfirm)AlertDialog(onDismissRequest={autoConfirm=false},title={Text("Включить автоприменение?")},text={Text("Изменения временно применяются к DSP, как прежней кнопкой «Применить». Вынь наушники из ушей или снизь громкость перед экспериментом. Запись во flash в этом режиме запрещена. Режим сбрасывается при отключении или выходе.")},confirmButton={TextButton({autoConfirm=false;autoApply=true;queueAuto()}){Text("Включить")}},dismissButton={TextButton({autoConfirm=false}){Text("Отмена")}})
         if(writeConfirm!=0){
             val persist=writeConfirm==2
             AlertDialog(onDismissRequest={writeConfirm=0;queueAuto()},title={Text(if(persist)"Сохранить во flash?" else "Применить PEQ к ЦАП?")},text={Text(if(persist)"Применить несохранённые изменения, проверить чтением и записать во flash. После записи приложение автоматически перечитает настройки. Для проверки энергонезависимой памяти всё равно нужно переподключение. Не отключай ЦАП во время операции." else "Останови музыку, вынь наушники из ушей или выключи усилитель. Текущие параметры будут считаны и сохранены в резервной копии. Запись экспериментальная; при сбое возможны частичные изменения. Flash пока не затрагивается.")},confirmButton={TextButton({writeConfirm=0;writeDevice(persist)}){Text(if(persist)"Сохранить" else "Применить")}},dismissButton={TextButton({writeConfirm=0;queueAuto()}){Text("Отмена")}})
@@ -302,8 +317,8 @@ internal fun freq(f:Int)=if(f>=1000)fmt(f/1000.0,if(f%1000==0)0 else 1)+"k" else
     }
     if(resetConfirm)AlertDialog(onDismissRequest={resetConfirm=false},title={Text("Сбросить весь пресет?")},text={Text("Сброс параметров редактора. Если включено автоприменение, изменения также будут переданы в ЦАП.")},confirmButton={TextButton({change(NativePeq.defaults());resetConfirm=false}){Text("Сбросить")}},dismissButton={TextButton({resetConfirm=false}){Text("Отмена")}})
     if(editField.isNotEmpty()){val key=editField;val initial=when(key){"f"->band.f.toString();"g"->fmt(band.g,2);"q"->fmt(band.q,2);"pre"->fmt(s.pre,0);else->fmt(s.global,0)}
-        var raw by remember(key,selected){mutableStateOf(initial)};val num=raw.replace(',','.').toDoubleOrNull();val range=when(key){"f"->20.0..20000.0;"g"->DeviceProfile.gainRange;"q"->.05..30.0;else->-30.0..12.0};val valid=num!=null&&num.isFinite()&&num in range&&(key!="global"||num==round(num))
-        AlertDialog(onDismissRequest={editField=""},title={Text(when(key){"f"->"Частота, Гц";"g"->"Gain, дБ";"q"->"Q / крутизна";"pre"->"Preamp, дБ";else->"Global Gain, дБ"})},text={Column{OutlinedTextField(raw,{raw=it},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=if(key=="f")KeyboardType.Number else KeyboardType.Decimal),isError=!valid);val v=(num?:range.start).coerceIn(range.start,range.endInclusive);val logarithmic=key=="f"||key=="q";val t=if(logarithmic)ln(v/range.start)/ln(range.endInclusive/range.start)else (v-range.start)/(range.endInclusive-range.start);Slider(t.toFloat().coerceIn(0f,1f),{a->val n=if(logarithmic)range.start*(range.endInclusive/range.start).pow(a.toDouble()) else range.start+(range.endInclusive-range.start)*a;raw=fmt(n,if(key=="f"||key=="pre"||key=="global")0 else 2)},steps=if(key=="global")41 else 0);Text("Диапазон: "+range.start+" … "+range.endInclusive,fontSize=12.sp)}},confirmButton={TextButton({val n=num?:return@TextButton;when(key){"f"->update(selected,band.copy(f=n.roundToInt()));"g"->update(selected,band.copy(g=n));"q"->update(selected,band.copy(q=round(n*100)/100));"pre"->change(s.copy(pre=round(n)));else->change(s.copy(global=round(n)))};editField=""},enabled=valid){Text("Готово")}},dismissButton={TextButton({editField=""}){Text("Отмена")}})
+        var raw by remember(key,selected){mutableStateOf(initial)};val num=raw.replace(',','.').toDoubleOrNull();val range=when(key){"f"->20.0..20000.0;"g"->DeviceProfile.gainRange;"q"->DeviceProfile.qRange;"global"->DeviceProfile.globalRange;else->-30.0..12.0};val valid=num!=null&&num.isFinite()&&num in range&&(key!="global"||num==round(num))
+        AlertDialog(onDismissRequest={editField=""},title={Text(when(key){"f"->"Частота, Гц";"g"->"Gain, дБ";"q"->"Q / крутизна";"pre"->"Preamp, дБ";else->"Global Gain, дБ"})},text={Column{OutlinedTextField(raw,{raw=it},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=if(key=="f")KeyboardType.Number else KeyboardType.Decimal),isError=!valid);val v=(num?:range.start).coerceIn(range.start,range.endInclusive);val logarithmic=key=="f"||key=="q";val t=if(logarithmic)ln(v/range.start)/ln(range.endInclusive/range.start)else (v-range.start)/(range.endInclusive-range.start);Slider(t.toFloat().coerceIn(0f,1f),{a->val n=if(logarithmic)range.start*(range.endInclusive/range.start).pow(a.toDouble()) else range.start+(range.endInclusive-range.start)*a;raw=fmt(n,if(key=="f"||key=="pre"||key=="global")0 else 2)},steps=if(key=="global")17 else 0);Text("Диапазон: "+range.start+" … "+range.endInclusive,fontSize=12.sp)}},confirmButton={TextButton({val n=num?:return@TextButton;when(key){"f"->update(selected,band.copy(f=n.roundToInt()));"g"->update(selected,band.copy(g=n));"q"->update(selected,band.copy(q=round(n*100)/100));"pre"->change(s.copy(pre=round(n)));else->change(s.copy(global=round(n)))};editField=""},enabled=valid){Text("Готово")}},dismissButton={TextButton({editField=""}){Text("Отмена")}})
     }
 }
 @Composable private fun Param(title:String,value:String,modifier:Modifier=Modifier,enabled:Boolean=true,click:()->Unit){Surface(modifier.height(46.dp).clickable(enabled=enabled,onClick=click),shape=RoundedCornerShape(9.dp),color=MaterialTheme.colorScheme.surfaceVariant){Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Text(title,fontSize=10.sp);Text(value,fontSize=12.sp,maxLines=1)}}}

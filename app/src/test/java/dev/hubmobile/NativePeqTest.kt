@@ -27,4 +27,27 @@ class NativePeqTest {
 
  @Test fun globalInteger(){assertEquals(-1024,NativePeq.s16(NativeWrite.gain(3,-4.0),4));try{NativeWrite.gain(3,-4.5);fail()}catch(_:IllegalArgumentException){}}
  @Test fun undoRedo(){val h=PeqHistory();val a=NativePeq.defaults();val b=a.copy(global=-1.0);val c=a.copy(global=-2.0);h.record(a,b,1000);h.record(b,c,1100);assertEquals(a,h.undo(c));assertEquals(c,h.redo(a));h.record(c,b,2000);assertFalse(h.canRedo);assertEquals(c,h.undo(b))}
+
+ @Test fun miniLimits(){
+   assertEquals(-4608,NativePeq.s16(NativeWrite.gain(3,-18.0),4))
+   assertEquals(0,NativePeq.s16(NativeWrite.gain(3,0.0),4))
+   for(v in listOf(-19.0,1.0,-4.5)){try{NativeWrite.gain(3,v);fail()}catch(_:IllegalArgumentException){}}
+   assertEquals(.1,NativePeq.safe(Band(2,1000,1.0,.05)).q,1e-9)
+   assertEquals(10.0,NativePeq.safe(Band(2,1000,1.0,30.0)).q,1e-9)
+   for(q in listOf(.09,10.01)){try{NativeWrite.band(0,Band(2,1000,1.0,q));fail()}catch(_:IllegalArgumentException){}}
+ }
+ @Test fun readMatchAndFlashGuard(){
+   val read=NativePeq.packet(9,3)
+   assertTrue(NativePeq.matchesRead(read,9,3))
+   assertFalse(NativePeq.matchesRead(read,9,2))
+   assertFalse(NativePeq.matchesRead(read.copyOf(20),9,3))
+   for(eq in listOf(true,false)){assertFalse(NativeWrite.allowedCommand(NativeWrite.flash(eq),false));assertTrue(NativeWrite.allowedCommand(NativeWrite.flash(eq),true))}
+   assertTrue(NativeWrite.allowedCommand(NativeWrite.activate(0),false))
+   val old=NativePeq.defaults()
+   val g=NativeWrite.plan(old,old.copy(global=-4.0))
+   val b=NativeWrite.plan(old,old.copy(bands=old.bands.mapIndexed{i,v->if(i==1)Band(2,1000,1.0,1.0)else v}))
+   val sections=NativeWrite.FlashSections().plus(g)
+   assertFalse(sections.eq);assertTrue(sections.offset)
+   assertTrue(sections.plus(b).eq);assertTrue(sections.plus(b).offset)
+ }
 }

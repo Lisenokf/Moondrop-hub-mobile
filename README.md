@@ -1,3 +1,7 @@
+# Hub Mobile — 0.12.0-alpha Native
+
+Volatile auto apply cannot issue flash commands at transport level. Changed-field preflight and verification for preview; full snapshot for explicit save. Match band index on reads, up to three read attempts, paced HID exchanges, separate read-only session after manual flash; never replay write or flash. Save only changed flash sections (PEQ bands vs gain/preamp offset, per reverse engineered protocol). Global gain integer −18…0 dB and editor/write Q 0.1…10, per user hardware feedback. Broad decoder retained for legacy values. Shelf/Q2.30 checks still apply. Physical timing and persistent behavior require device testing. Signed builds retain v0.9 certificate.
+
 # Hub Mobile — 0.11.0-alpha Native
 
 Flat baseline and corrected curve include global gain (optional dashed preamp curve); reference normalization anchors the original flat line, not the corrected curve. With flat source reference frequency has no effect; real FR import remains unimplemented. Integer global gain enforced in editor and write packet. Session-only opt-in auto apply after 650ms quiet period, no auto flash; bounded coalescing undo/redo. Explicit Save applies remaining changes, verifies, saves and reads back automatically. Readback verifies active state, not independent flash contents; power-cycle verification still required. Editing pauses while USB transaction runs. Prior original backup preserved across successive verified applies. Permanent signing unchanged. Hardware testing required.

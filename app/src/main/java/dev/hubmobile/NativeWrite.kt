@@ -11,7 +11,7 @@ object NativeWrite {
     private fun buf(b:ByteArray)=ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
     private fun quant(v:Double)=floor(v*256.0+.5)/256.0
     fun canonical(b:Band):Band {
-        require(NativePeq.valid(b)&&b.g in DeviceProfile.gainRange){"Параметры фильтра вне диапазона"}
+        require(NativePeq.valid(b)&&b.g in DeviceProfile.gainRange&&b.q in DeviceProfile.qRange){"Параметры фильтра вне диапазона"}
         val q=b.copy(q=quant(b.q),g=if(b.type in 4..5)0.0 else quant(b.g))
         require(NativePeq.usable(q)){"Недопустимый Q полочного фильтра"}
         coefficients(q)
@@ -37,10 +37,17 @@ object NativeWrite {
     fun activate(index:Int):ByteArray{require(index in 0..7);return frame(10).apply{this[3]=index.toByte();for(i in 5..7)this[i]=0xff.toByte()}}
     fun gain(sub:Int,value:Double):ByteArray{
         require(sub==3||sub==35);require(value.isFinite()&&value in -30.0..12.0){"Gain вне диапазона"}
-        require(sub!=3||value==round(value)){"Global Gain должен быть целым"}
+        require(sub!=3||(value==round(value)&&value in DeviceProfile.globalRange)){"Global Gain: целые значения от −18 до 0 дБ"}
         return frame(sub).also{buf(it).putShort(4,(quant(value)*256).toInt().toShort())}
     }
     fun flash(eq:Boolean)=frame(if(eq)1 else 4)
+    data class FlashSections(val eq:Boolean=false,val offset:Boolean=false){
+        val changed get()=eq||offset
+        fun plus(plan:Plan)=FlashSections(eq||plan.bands.isNotEmpty(),offset||plan.pre!=null||plan.global!=null)
+    }
+    fun allowedCommand(b:ByteArray,flashAllowed:Boolean):Boolean =
+        b.size==64&&NativePeq.u(b,0)==0x4b&&NativePeq.u(b,1)==1&&
+        (NativePeq.u(b,2) in listOf(3,9,10,35)||(flashAllowed&&NativePeq.u(b,2) in listOf(1,4)))
     private fun close(a:Double,b:Double)=abs(a-b)<=1.0/256.0+1e-9
     fun sameBand(a:Band,b:Band)=a.type==b.type&&(a.type==0||a.f==b.f&&close(a.q,b.q)&&(a.type in 4..5||close(a.g,b.g)))
     fun sameState(a:PeqState,b:PeqState)=a.bands.size==8&&b.bands.size==8&&a.bands.indices.all{sameBand(a.bands[it],b.bands[it])}&&close(a.pre,b.pre)&&close(a.global,b.global)
@@ -50,6 +57,8 @@ object NativeWrite {
     }
     fun plan(old:PeqState,wanted:PeqState):Plan{
         require(old.bands.size==8&&wanted.bands.size==8)
+        require(wanted.global in DeviceProfile.globalRange&&wanted.global==round(wanted.global)){"Global Gain: от −18 до 0 дБ, целые значения"}
+        require(wanted.bands.all{it.type==0||it.q in DeviceProfile.qRange}){"Q должен быть от 0.1 до 10"}
         val changed=mutableListOf<Pair<Int,ByteArray>>()
         val bands=wanted.bands.mapIndexed{i,b->if(sameBand(old.bands[i],b))old.bands[i]else{
             val v=canonical(b);changed.add(i to band(i,v));v

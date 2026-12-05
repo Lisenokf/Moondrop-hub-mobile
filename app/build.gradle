@@ -29,8 +29,8 @@ android {
         applicationId 'dev.hubmobile'
         minSdk 28
         targetSdk 34
-        versionCode 11
-        versionName '0.11.0-alpha'
+        versionCode 12
+        versionName '0.12.0-alpha'
     }
     buildFeatures { compose true }
     kotlinOptions { jvmTarget = '17' }

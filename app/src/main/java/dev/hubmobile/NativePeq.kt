@@ -16,9 +16,13 @@ object NativePeq {
     fun u16(b:ByteArray,i:Int)=u(b,i) or (u(b,i+1) shl 8)
     fun s16(b:ByteArray,i:Int)=u16(b,i).toShort().toInt()
     fun matches(b:ByteArray,sub:Int)=b.size>=5&&u(b,0)==0x4b&&u(b,1)==128&&u(b,2)==sub
+    fun matchesRead(b:ByteArray,sub:Int,index:Int=0):Boolean {
+        if(!matches(b,sub))return false
+        return when(sub){9->b.size>=37&&u(b,5)==index;3,35->b.size>=6;12->b.size>=7;15->b.size>=5;else->false}
+    }
     fun gain(b:ByteArray,sub:Int):Double { require(matches(b,sub)&&b.size>=6);return s16(b,4)/256.0 }
     fun band(b:ByteArray,index:Int):Band {
-        require(matches(b,9)&&b.size>=35&&index in 0..7)
+        require(matchesRead(b,9,index)&&index in 0..7)
         val v=Band(u(b,34),u16(b,28),s16(b,32)/256.0,u16(b,30)/256.0)
         if(v.type==0&&!valid(v))return defaults().bands[index]
         require(valid(v)){"Unsupported PEQ data: "+v};return v
@@ -26,7 +30,7 @@ object NativePeq {
     fun valid(b:Band)=b.type in 0..5&&b.f in 20..20000&&b.g.isFinite()&&b.g in -30.0..18.0&&b.q.isFinite()&&b.q in .05..30.0
     fun slopeLimit(b:Band):Double {val a=10.0.pow(b.g/40);val z=a+1/a;return if(z<=2+1e-12) Double.POSITIVE_INFINITY else z/(z-2)}
     fun usable(b:Band)=valid(b)&&(b.type !in listOf(1,3)||b.q<=slopeLimit(b)+1e-12)
-    fun safe(b:Band):Band {val f=b.f.coerceIn(20,20000);val g=b.g.coerceIn(DeviceProfile.MIN_GAIN,DeviceProfile.MAX_GAIN);val v=b.copy(f=f,g=g,q=b.q.coerceIn(.05,30.0));return if(v.type in listOf(1,3)&&v.q>slopeLimit(v))v.copy(q=floor(slopeLimit(v)*100)/100) else v}
+    fun safe(b:Band):Band {val f=b.f.coerceIn(20,20000);val g=b.g.coerceIn(DeviceProfile.MIN_GAIN,DeviceProfile.MAX_GAIN);val v=b.copy(f=f,g=g,q=b.q.coerceIn(DeviceProfile.MIN_Q,DeviceProfile.MAX_Q));return if(v.type in listOf(1,3)&&v.q>slopeLimit(v))v.copy(q=floor(slopeLimit(v)*100)/100) else v}
     fun coeff(b:Band):DoubleArray {
         require(usable(b));if(b.type==0)return doubleArrayOf(1.0,0.0,0.0,1.0,0.0,0.0)
         val w=2*PI*b.f/96000;val c=cos(w);val a=sin(w)/(2*b.q);val A=10.0.pow(b.g/40)
