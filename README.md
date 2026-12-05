@@ -1,3 +1,7 @@
+# Hub Mobile — 0.15.0-alpha Native
+
+Persist auto-preview preference separately from USB session authorization. No automatic writes on startup, resume, import or successful device read; the next deliberate editor change may trigger volatile preview. On errors suspend until reread or explicit re-enable. Local FR measurement/target import, logarithmic interpolation and comparison with current EQ, experimental eight-band greedy AutoEQ, named preset library with JSON and PK-only AutoEQ text import/export, legacy draft recovery. Imported/calculated settings load into local editor only; use manual Apply to audition. No online FR catalog, official proprietary Hub config schema or cloud synchronization yet. Permanent signing retained.
+
 # v0.14 Native — dock polish (build 15)
 
 Removed tab press ripple only within the floating dock to avoid a second competing pill. Icon/label color follows the moving indicator instead of an independent animation. Compact label line height and small optical icon offset center the icon/label group. Version name stays 0.14.0-alpha; Android versionCode increments to 15. Haze backdrop, DSP/USB and permanent signing unchanged. Visual verification on device still required.
