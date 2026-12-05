@@ -138,7 +138,8 @@ internal object OnlineFr {
         p==liveCrinacle5128 -> listOf("PopAvg-DF (JM-1)","PopAvg-DF (Headphones.com)","IEF Preference 2025 (B&K 5128)","Harman 2025 MoA Average","Harman IE 2019 (B&K 5128)","SoundGuys","LMG 0.6")
         p.name.startsWith("Hawaii") -> listOf("Bad Guy 2022","Crinacle 2023 Adjusted","Super 2022 Adjusted","Bad Guy","IEF Comp")
         p.name.startsWith("Super*") -> listOf("Super 22","Harman IE 2019")
-        p.name.startsWith("Precog") -> listOf("Harman 2019 IEM")
+        p.name.startsWith("Precog") -> listOf("Antdroid","Banbeu","HBB","MRS","Nymz","Precog","RikudouGoku","Tork V5","Harman 2019 IEM","IEF Neutral")
+        p.name.startsWith("Timmy") -> listOf("IEF 2023","IEF 2020","Harman IE 2019")
         p.name.startsWith("Avishai") -> listOf("Harman IE 2019v2","Harman IE 2017v2","Rtings","Sonarworks","IEF Neutral 2023","Etymotic","HBB","Super Review 22","Timmy")
         p.name.startsWith("Regan") -> listOf("Harman 2019 IE v2","Harman 2018 OE","Diffuse Field","Etymotic","Free Field","Innerfidelity ID","Rtings","Sonarworks","Antdroid","Bad Guy","Banbeucmas","Crinacle","Precogvision","Super Review")
         p.name.startsWith("Hi End") -> listOf("Harman","Diffuse Field","Etymotic","Free Field","Innerfidelity ID","Rtings","Sonarworks","Antdroid","Bad Guy","Banbeucmas","Crinacle","Precogvision","Super Review")
@@ -167,6 +168,7 @@ internal object OnlineFr {
     }
     fun initialTargets(p:Provider):List<RemoteFr>{
         if(p==commonProvider)return targets
+        if(p.bases.isEmpty())return publishedFor(p)
         val known=knownNames(p).filter{TargetCatalog.allowed(it)}.map{liveTarget(it,p,p==liveCrinacle||p==liveCrinacle5128)}
         return known+publishedFor(p)
     }
@@ -221,7 +223,17 @@ internal object OnlineFr {
             return (0 until names.length()).map{i->val name=names.getString(i);RemoteFr(name,provider.name,listOf(base+segment(name)+"/"+segment(name)+".csv"),autoEqCsv=true)}
         }
         var last:Exception?=null
-        for(base in provider.bases){try{return parseCatalog(get(base+"phone_book.json"),provider,base)}catch(e:AccessDenied){throw e}catch(e:Exception){last=e}}
+        for(base in provider.bases){try{return parseCatalog(get(base+"phone_book.json"),provider,base)}catch(e:AccessDenied){last=e;break}catch(e:Exception){last=e}}
+        // Independent, publicly published CSVs by the same reviewer are not the live source.
+        // Keep attribution and do not retry an access-restricted site through alternate endpoints.
+        val key=when{
+            provider==superProvider->"Super Review/in-ear"
+            provider.name.startsWith("RikudouGoku")->"RikudouGoku/in-ear"
+            provider.name.startsWith("Regan Cipher")->"Regan Cipher/in-ear"
+            provider.name.startsWith("Hi End Portable")->"Hi End Portable/in-ear"
+            else->null
+        }
+        if(localIndex!=null&&key!=null){val fallback=catalogProviders.firstOrNull{it.indexKey==key};if(fallback!=null)return catalog(fallback,localIndex)}
         throw IllegalStateException("Не удалось загрузить каталог "+provider.name,last)
     }
     fun parseCatalog(raw:String,provider:Provider,baseUrl:String):List<RemoteFr> {
@@ -312,8 +324,8 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                     val result=withContext(Dispatchers.IO){OnlineFr.targetCatalog(provider)}
                     online=result.entries;message=result.notice
                 }else{
-                    online=withContext(Dispatchers.IO){val index=if(provider.indexKey!=null)ctx.assets.open("fr_provider_index.json").bufferedReader().use{it.readText()}else null;OnlineFr.catalog(provider,index)}
-                    message=if(provider.indexKey=="crinacle-models")"Индекс моделей: "+online.size+". Нажми модель, чтобы найти измерение других авторов." else "Моделей / вариантов: "+online.size
+                    online=withContext(Dispatchers.IO){val index=ctx.assets.open("fr_provider_index.json").bufferedReader().use{it.readText()};OnlineFr.catalog(provider,index)}
+                    message=if(provider.indexKey=="crinacle-models")"Индекс моделей: "+online.size+". Нажми модель, чтобы найти измерение других авторов." else "Моделей / вариантов: "+online.size+if(provider.bases.isNotEmpty()&&online.isNotEmpty()&&online.all{it.autoEqCsv})" · опубликованные CSV AutoEq"else ""
                 }
             }
             catch(e:CancellationException){throw e}catch(e:Exception){message="Каталог недоступен: "+(e.message?:"ошибка сети")+". Попробуй другой источник или импорт файла."}finally{working=false}
