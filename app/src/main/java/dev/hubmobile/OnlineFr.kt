@@ -196,7 +196,7 @@ internal object OnlineFr {
             }
             if(restricted||found.isNotEmpty())break
         }
-        val candidates=if(restricted)emptyList() else (found+knownNames(p)).distinct().filter{TargetCatalog.allowed(it)}.map{liveTarget(it,p)}.distinctBy{it.files}
+        val candidates=if(restricted)emptyList() else (found+knownNames(p)).distinct().filter{TargetCatalog.allowed(it.removeSuffix(".txt").removeSuffix(" Target"))}.map{liveTarget(it,p)}.distinctBy{it.files}
         val direct=verified(candidates)
         val published=publishedFor(p)
         return TargetResult(direct+published,"Таргеты с проверенной прямой загрузкой: "+direct.size+"; опубликованные AutoEq: "+published.size)
@@ -354,7 +354,7 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
         if(onlineTab&&!target){
             val candidates=online.filter{!it.autoEqCsv&&(it.label+" "+it.provider).contains(query,true)}.take(120)
             checkingLive=candidates.isNotEmpty()
-            try{verifiedLive=OnlineFr.verified(candidates)}finally{checkingLive=false}
+            try{for(batch in candidates.chunked(6)){verifiedLive=verifiedLive+OnlineFr.verified(batch)}}finally{checkingLive=false}
         }else checkingLive=false
     }
     fun selected(c:FrCurve){putLibrary(prefs,target,c);choose(c)}
@@ -395,7 +395,7 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                             working=true;message="Загрузка "+entry.label
                             scope.launch{
                                 try{val c=withContext(Dispatchers.IO){OnlineFr.download(entry)};selected(c)}
-                                catch(e:CancellationException){throw e}catch(e:Exception){message=e.message?:"Ошибка скачивания";online=online.filterNot{it==entry}}finally{working=false}
+                                catch(e:CancellationException){throw e}catch(e:Exception){message=e.message?:"Ошибка скачивания"}finally{working=false}
                             }
                         },enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text(entry.label);Text(entry.provider,style=MaterialTheme.typography.labelSmall)}}
                     }
