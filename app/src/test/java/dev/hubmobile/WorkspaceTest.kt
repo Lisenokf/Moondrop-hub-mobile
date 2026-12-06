@@ -108,4 +108,27 @@ class WorkspaceTest{
    assertNotEquals(CurvePickerMemory.entryId(a),CurvePickerMemory.entryId(b))
    assertEquals(CurvePickerMemory.entryId(a),CurvePickerMemory.entryId(a.copy()))
  }
+
+ @Test fun inactiveRestrictedBranchDoesNotHidePublicTargets(){
+   val script="""const restricted = false; const targets = [{type:"Reviewer",files:["Super 22","HBB"]}];
+   function setRestricted(){ if (restricted) { disallow_target = true; } } setRestricted();"""
+   val names=TargetCatalog.names(script)
+   assertEquals(listOf("Super 22","HBB"),names)
+   assertEquals(names,TargetCatalog.permittedNames(script,names))
+   assertEquals(emptyList<String>(),TargetCatalog.permittedNames(script.replace("restricted = false","restricted = true"),names))
+   assertEquals(listOf("HBB"),TargetCatalog.permittedNames(script+"\ndisallow_target = true; allow_targets = ['HBB'];",names))
+ }
+ @Test fun jsonTargetMetadataAndAlternateDirectories(){
+   assertEquals(listOf("HBB"),TargetCatalog.names("""{"targets":[{"files":["HBB"]}]}"""))
+   assertTrue(TargetCatalog.filePaths("HBB").contains("target/HBB.txt"))
+   assertTrue(TargetCatalog.filePaths("HBB").contains("targets/HBB Target.txt"))
+ }
+ @Test fun invalidFirstTargetResponseDoesNotHideValidFile(){
+   assertEquals("numeric",OnlineFr.firstValidTarget(listOf("bad","good")){if(it=="bad")throw IllegalArgumentException("not numerical") else "numeric"})
+   assertNull(OnlineFr.firstValidTarget(listOf("bad")){ _:String -> throw IllegalArgumentException("not numerical") })
+ }
+ @Test fun targetPickerDoesNotExposeUnverifiedCommonCurves(){
+   assertTrue(OnlineFr.initialTargets(OnlineFr.commonProvider).isEmpty())
+   assertTrue(OnlineFr.targetProviders.all{OnlineFr.initialTargets(it).isEmpty()})
+ }
 }
