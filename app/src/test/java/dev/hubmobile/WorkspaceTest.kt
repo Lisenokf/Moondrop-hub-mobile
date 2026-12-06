@@ -89,4 +89,13 @@ class WorkspaceTest{
    assertTrue(TargetCatalog.allowed("IEF Preference 2025"))
    assertTrue(TargetCatalog.allowed("AutoEq in-ear"))
  }
+
+ @Test fun directTargetFileNames(){
+   assertEquals(listOf("Super 22 Target","Super 22"),TargetCatalog.fileStems("Super 22"))
+   assertEquals(listOf("Super 22 Target","Super 22"),TargetCatalog.fileStems("Super 22 Target.txt"))
+   assertEquals(listOf("HBB"),TargetCatalog.fileStems("HBB.txt"))
+ }
+ @Test fun remoteEntryRequiresNumericFileCandidate(){
+   try{RemoteFr("Index only","Source",emptyList());fail()}catch(_:IllegalArgumentException){}
+ }
 }
