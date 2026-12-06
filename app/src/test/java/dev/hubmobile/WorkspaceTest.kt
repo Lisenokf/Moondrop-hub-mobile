@@ -98,4 +98,14 @@ class WorkspaceTest{
  @Test fun remoteEntryRequiresNumericFileCandidate(){
    try{RemoteFr("Index only","Source",emptyList());fail()}catch(_:IllegalArgumentException){}
  }
+
+ @Test fun curvePickerPreferencesAreIndependent(){
+   for(field in listOf("query","provider","online","curve","entry")){
+     assertNotEquals(CurvePickerMemory.key(false,field),CurvePickerMemory.key(true,field))
+   }
+   val a=RemoteFr("Same model","Reviewer A",listOf("https://example.com/a.txt"))
+   val b=a.copy(provider="Reviewer B")
+   assertNotEquals(CurvePickerMemory.entryId(a),CurvePickerMemory.entryId(b))
+   assertEquals(CurvePickerMemory.entryId(a),CurvePickerMemory.entryId(a.copy()))
+ }
 }
