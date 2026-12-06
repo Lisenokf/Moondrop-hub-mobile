@@ -318,19 +318,34 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
     p.edit().putString(key,a.toString()).apply()
 }
 
+internal object CurvePickerMemory {
+    fun key(target:Boolean,field:String)="curve_picker_"+(if(target)"target_" else "original_")+field
+    fun entryId(entry:RemoteFr)=listOf(entry.provider,entry.label,*entry.files.toTypedArray()).joinToString("\n")
+}
+
 @Composable internal fun CurvePicker(prefs:SharedPreferences,target:Boolean,current:FrCurve?,choose:(FrCurve?)->Unit,close:()->Unit){
     val ctx=LocalContext.current;val scope=rememberCoroutineScope()
     var local by remember(target){mutableStateOf((listOfNotNull(current)+library(prefs,target)).distinctBy{it.name})}
     val availableProviders=if(target)OnlineFr.targetProviders else OnlineFr.providers
-    var provider by remember(target){mutableStateOf(availableProviders.first())}
+    fun key(field:String)=CurvePickerMemory.key(target,field)
+    var provider by remember(target){
+        val saved=prefs.getString(key("provider"),null)
+        mutableStateOf(availableProviders.firstOrNull{it.name==saved}?:availableProviders.first())
+    }
     var providerMenu by remember{mutableStateOf(false)}
-    var online by remember(target){mutableStateOf(if(target)OnlineFr.targets else emptyList())}
-    var query by remember{mutableStateOf("")}
+    var online by remember(target){mutableStateOf(if(target)OnlineFr.initialTargets(provider) else emptyList())}
+    var query by remember(target){mutableStateOf(prefs.getString(key("query"),"").orEmpty())}
     var verifiedLive by remember{mutableStateOf(emptyList<RemoteFr>())}
     var checkingLive by remember{mutableStateOf(false)}
     var working by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
-    var onlineTab by remember{mutableStateOf(false)}
+    var onlineTab by remember(target){mutableStateOf(prefs.getBoolean(key("online"),false))}
+    val lastEntry=remember(target,current?.name){
+        if(current!=null&&prefs.getString(key("curve"),null)==current.name)prefs.getString(key("entry"),null) else null
+    }
+    fun setTab(value:Boolean){
+        onlineTab=value;prefs.edit().putBoolean(key("online"),value).apply()
+    }
     var catalogAttempted by remember{mutableStateOf(false)}
     fun refresh(){
         if(working)return
@@ -357,7 +372,15 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
             try{for(batch in candidates.chunked(6)){verifiedLive=verifiedLive+OnlineFr.verified(batch)}}finally{checkingLive=false}
         }else checkingLive=false
     }
-    fun selected(c:FrCurve){putLibrary(prefs,target,c);choose(c)}
+    fun selected(c:FrCurve,entry:RemoteFr?=null){
+        putLibrary(prefs,target,c)
+        prefs.edit().putString(key("curve"),c.name).putString(key("entry"),entry?.let{CurvePickerMemory.entryId(it)}).apply()
+        choose(c)
+    }
+    fun clearSelection(){
+        prefs.edit().remove(key("curve")).remove(key("entry")).apply()
+        choose(null)
+    }
     val launcher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null){working=true;scope.launch{
             try{val curve=withContext(Dispatchers.IO){val (name,raw)=ctx.readLocal(uri);FrFormat.parse(name,raw)};selected(curve)}
@@ -367,17 +390,17 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
     AlertDialog(onDismissRequest={if(!working)close()},title={Text(if(target)"Target FR" else "Original FR")},text={
         Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                FilterChip(!onlineTab,{onlineTab=false},label={Text("Локальные")},enabled=!working)
-                FilterChip(onlineTab,{onlineTab=true},label={Text("Онлайн")},enabled=!working)
+                FilterChip(!onlineTab,{setTab(false)},label={Text("Локальные")},enabled=!working)
+                FilterChip(onlineTab,{setTab(true)},label={Text("Онлайн")},enabled=!working)
             }
-            OutlinedTextField(query,{query=it},singleLine=true,label={Text("Поиск")},modifier=Modifier.fillMaxWidth(),enabled=!working)
+            OutlinedTextField(query,{query=it;prefs.edit().putString(key("query"),it).apply()},singleLine=true,label={Text("Поиск")},modifier=Modifier.fillMaxWidth(),enabled=!working)
             if(onlineTab){
                 Box{
                     OutlinedButton({providerMenu=true},enabled=!working,modifier=Modifier.fillMaxWidth()){Text(provider.name+" ▾")}
                     DropdownMenu(providerMenu,{providerMenu=false}){
-                        availableProviders.forEach{p->DropdownMenuItem(text={Text(p.name)},onClick={
+                        availableProviders.forEach{p->DropdownMenuItem(text={Text((if(p==provider)"✓ " else "")+p.name)},onClick={
                             providerMenu=false
-                            if(provider!=p){provider=p;online=if(target)OnlineFr.initialTargets(p)else emptyList();catalogAttempted=false;message=""}
+                            if(provider!=p){provider=p;prefs.edit().putString(key("provider"),p.name).apply();online=if(target)OnlineFr.initialTargets(p)else emptyList();catalogAttempted=false;message=""}
                         })}
                     }
                 }
@@ -394,17 +417,17 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                         TextButton(onClick={
                             working=true;message="Загрузка "+entry.label
                             scope.launch{
-                                try{val c=withContext(Dispatchers.IO){OnlineFr.download(entry)};selected(c)}
+                                try{val c=withContext(Dispatchers.IO){OnlineFr.download(entry)};selected(c,entry)}
                                 catch(e:CancellationException){throw e}catch(e:Exception){message=e.message?:"Ошибка скачивания"}finally{working=false}
                             }
-                        },enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text(entry.label);Text(entry.provider,style=MaterialTheme.typography.labelSmall)}}
+                        },enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text((if(lastEntry==CurvePickerMemory.entryId(entry))"✓ " else "")+entry.label);Text(entry.provider,style=MaterialTheme.typography.labelSmall)}}
                     }
                     if(matching.size>120)item{Text("Уточни запрос, чтобы показать остальные результаты.")}
                     if(visible.isEmpty()&&!working&&!checkingLive)item{Text("Ничего не найдено. Проверь источник или запрос.")}
                 }else{
                     item{TextButton({launcher.launch(arrayOf("*/*"))},enabled=!working){Text("Импорт TXT / CSV / TSV")}}
-                    item{TextButton({choose(null)},enabled=!working){Text(if(target)"Без таргета" else "Flat · без измерения")}}
-                    items(local.filter{it.name.contains(query,true)}){curve->TextButton({selected(curve)},enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text(curve.name);Text("${curve.points.size} точек · сохранено локально",style=MaterialTheme.typography.labelSmall)}}}
+                    item{TextButton({clearSelection()},enabled=!working){Text((if(current==null)"✓ " else "")+(if(target)"Без таргета" else "Flat · без измерения"))}}
+                    items(local.filter{it.name.contains(query,true)}){curve->TextButton({selected(curve)},enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text((if(current?.name==curve.name)"✓ " else "")+curve.name);Text("${curve.points.size} точек · сохранено локально",style=MaterialTheme.typography.labelSmall)}}}
                 }
             }
         }
