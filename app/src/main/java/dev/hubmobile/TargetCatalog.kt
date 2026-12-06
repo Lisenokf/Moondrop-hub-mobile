@@ -2,8 +2,8 @@ package dev.hubmobile
 
 /** Read declarative target lists only. Never evaluate remote JavaScript. */
 internal object TargetCatalog {
-    private val assignment=Regex("""\b(?:const|let|var)\s+targets\s*=\s*\[""")
-    private val files=Regex("""\bfiles\s*:\s*\[([^\]]*)\]""")
+    private val assignment=Regex("""\btargets\s*[:=]\s*\[""")
+    private val files=Regex("""\bfiles["']?\s*:\s*\[([^\]]*)\]""")
     private val quoted=Regex("""["']([^"'\r\n\\]{1,160})["']""")
     private val generated=Regex("""(?i)^(auto[\s_-]*eq(?:\s+target)?|equalized|eq result|custom|uploaded|upload|flat)$""")
     fun allowed(name:String)=name.isNotBlank()&&name.length<=160&&name.none{it=='/'||it=='\\'||it.isISOControl()}&&name!="."&&name!=".."&&!generated.matches(name.trim())&&!name.trim().startsWith("∆")&&!name.trim().startsWith("Δ")&&!name.contains("Delta",ignoreCase=true)&&!name.startsWith("Custom Tilt",ignoreCase=true)
@@ -13,6 +13,22 @@ internal object TargetCatalog {
         val label=exact.removeSuffix(" Target")
         require(allowed(label))
         return if(name.endsWith(".txt")||exact.endsWith(" Target"))listOf(exact,label).distinct() else listOf(label+" Target",exact).distinct()
+    }
+    /** Ignore the inactive legacy setRestricted() branch, not active access limits. */
+    fun permittedNames(script:String,names:List<String>):List<String>{
+        val code=script.replace(Regex("""(?m)^\s*//.*$"""),"")
+        val legacy=Regex("""(?s)\bif\s*\(\s*restricted\s*\)\s*\{([^}]*?)\}""")
+        val condition=Regex("""\brestricted\s*=\s*(true|false)\b""").find(code)?.groupValues?.get(1)
+        val active=Regex("""\bdisallow_target\s*=\s*true\b""")
+        val unconditional=active.containsMatchIn(legacy.replace(code,""))
+        val conditional=legacy.findAll(code).any{active.containsMatchIn(it.groupValues[1])}&&condition!="false"
+        if(!unconditional&&!conditional)return names
+        val allowed=Regex("""\ballow_targets\s*=\s*\[([^\]]*)\]""").find(code)?.groupValues?.get(1)
+            ?.let{quoted.findAll(it).map{m->m.groupValues[1].removeSuffix(" Target")}.toSet()}.orEmpty()
+        return names.filter{it.removeSuffix(".txt").removeSuffix(" Target") in allowed}
+    }
+    fun filePaths(name:String):List<String>{
+        return fileStems(name).flatMap{stem->listOf(stem+".txt","targets/"+stem+".txt","target/"+stem+".txt")}.distinct()
     }
     fun names(script:String):List<String>{
         val match=assignment.find(script)?:return emptyList()
