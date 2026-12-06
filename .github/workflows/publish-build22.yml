@@ -1,0 +1,36 @@
+name: Publish verified Build 22
+on:
+  push:
+    branches: ['release/v0.15-build22']
+    paths: ['.github/workflows/publish-build22.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fcda0730a1d43dbbc05aff28eabe71e52aafee6b
+          persist-credentials: false
+      - name: Download verified APK and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.15.0-alpha-build22
+          sha=fcda0730a1d43dbbc05aff28eabe71e52aafee6b
+          repo=Lisenokf/Moondrop-hub-mobile
+          gh api "repos/$repo/actions/runs/47592560378" --jq '.head_sha + " " + .conclusion' | grep -Fx "$sha success"
+          gh api "repos/$repo/actions/artifacts/15963342452/zip" > "$RUNNER_TEMP/build22.zip"
+          echo "62285d68c9af4f8a68e39daf5719a803f10384c6938fb04ca2615f81bf2768d0  $RUNNER_TEMP/build22.zip" | sha256sum -c -
+          unzip -p "$RUNNER_TEMP/build22.zip" app-debug.apk > HubMobile-v0.15-Build22-Signed.apk
+          test -s HubMobile-v0.15-Build22-Signed.apk
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create "$tag" HubMobile-v0.15-Build22-Signed.apk --repo "$repo" --target "$sha" --title "Hub Mobile v0.15 Native — Build 22" --notes-file releases/0.15-build22.md --prerelease
+          gh release view "$tag" --repo "$repo" --json url,assets,tagName
