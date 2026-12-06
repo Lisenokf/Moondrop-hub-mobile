@@ -2,7 +2,7 @@ package dev.hubmobile
 
 /** Read declarative target lists only. Never evaluate remote JavaScript. */
 internal object TargetCatalog {
-    private val assignment=Regex("""\btargets\s*[:=]\s*\[""")
+    private val assignment=Regex("""\btargets["']?\s*[:=]\s*\[""")
     private val files=Regex("""\bfiles["']?\s*:\s*\[([^\]]*)\]""")
     private val quoted=Regex("""["']([^"'\r\n\\]{1,160})["']""")
     private val generated=Regex("""(?i)^(auto[\s_-]*eq(?:\s+target)?|equalized|eq result|custom|uploaded|upload|flat)$""")
