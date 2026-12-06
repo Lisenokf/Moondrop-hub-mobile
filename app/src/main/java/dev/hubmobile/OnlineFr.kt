@@ -129,9 +129,9 @@ internal object OnlineFr {
     val targetProviders get()=listOf(commonProvider,liveCrinacle,liveCrinacle5128)+providers.filter{it!=allPublic&&it.bases.isNotEmpty()}+moreTargetSources
     private fun liveTarget(name:String,p:Provider):RemoteFr{
         val label=name.removeSuffix(".txt").removeSuffix(" Target")
-        val files=TargetCatalog.fileStems(name).flatMap{stem->
-            val file=segment(stem+".txt")
-            p.bases.flatMap{base->listOf(base+file,base+"targets/"+file)}
+        val files=TargetCatalog.filePaths(name).flatMap{path->
+            val file=path.split("/").joinToString("/"){segment(it)}
+            p.bases.map{base->base+file}
         }.distinct()
         return RemoteFr(label,p.name,files,true)
     }
@@ -151,24 +151,8 @@ internal object OnlineFr {
         p.name.startsWith("Bedrock") -> listOf("Harman")
         else -> emptyList()
     }
-    // Preserve the actual target provider. Compatibility suggestions are not the
-    // selected reviewer's own target, and are not guarantees of rig equivalence.
-    fun publishedFor(p:Provider):List<RemoteFr>{
-        if(p==commonProvider)return targets
-        val name=p.name
-        val key=p.indexKey.orEmpty()
-        return targets.filter{entry->
-            val label=entry.label
-            when{
-                name.startsWith("Oratory") -> label.startsWith("oratory1990",true)||(if(key.endsWith("over-ear"))label.startsWith("Harman over-ear")else label.startsWith("Harman in-ear")||label=="AutoEq in-ear")
-                name.startsWith("RTINGS") -> label.startsWith("Rtings",true)||(if(key.contains("5128"))label.contains("5128")||label.startsWith("JM-1")else label.startsWith("HMS II.3"))
-                key.contains("5128")||p==liveCrinacle5128||name.startsWith("Earphones Archive") -> label.contains("5128")||label.startsWith("JM-1")
-                key.endsWith("over-ear") -> label.startsWith("Harman over-ear")||label.contains("GRAS KEMAR")
-                else -> label.startsWith("Harman in-ear")||label=="AutoEq in-ear"||label.startsWith("oratory1990 in-ear")
-            }
-        }
-    }
-    fun initialTargets(p:Provider):List<RemoteFr> = publishedFor(p)
+    // Generic published curves belong only to their own catalog.
+    fun initialTargets(p:Provider):List<RemoteFr> = emptyList()
     data class TargetResult(val entries:List<RemoteFr>,val notice:String)
     /** A live target is listed only after its numeric data parse successfully. */
     suspend fun verified(entries:List<RemoteFr>):List<RemoteFr> = coroutineScope {
@@ -180,26 +164,34 @@ internal object OnlineFr {
     }
     suspend fun targetCatalog(p:Provider):TargetResult{
         if(p==commonProvider){
-            val extra=verified(listOf(liveTarget("Super 22",superProvider),liveTarget("HBB",catalogProviders.first{it.name.startsWith("Hawaii")})))
-            return TargetResult(targets+extra,"Опубликованные числовые кривые; учитывай измерительный стенд.")
+            val direct=verified(targets)
+            return TargetResult(direct,"Проверенные файлы AutoEq: "+direct.size+" из "+targets.size)
         }
-        if(p.bases.isEmpty())return TargetResult(initialTargets(p),"Опубликованные числовые кривые AutoEq; учитывай измерительный стенд.")
-        val found=mutableListOf<String>();var restricted=false
+        if(p.bases.isEmpty())return TargetResult(emptyList(),"Нет прямых таргетов.")
+        val found=mutableListOf<String>()
+        var config:String?=null
         for(root in p.bases.map{it.removeSuffix("data/")}.distinct()){
-            for(config in listOf(root+"config.js",root+"assets/js/config.js")){
+            for(address in listOf(root+"config.js",root+"assets/js/config.js",root+"config.json")){
                 try{
-                    val script=get(config)
-                    if(Regex("""(?i)\bdisallow_target\s*=\s*true\b""").containsMatchIn(script)){restricted=true;break}
-                    found.addAll(TargetCatalog.names(script))
-                    if(found.isNotEmpty())break
-                }catch(_:Exception){/* metadata failure is independent of the target files */}
+                    val script=get(address)
+                    val names=TargetCatalog.names(script)
+                    if(names.isNotEmpty()||script.contains("disallow_target")||script.contains("restricted")){
+                        config=script;found.addAll(names);break
+                    }
+                }catch(e:CancellationException){throw e}catch(_:Exception){/* try another public metadata location */}
             }
-            if(restricted||found.isNotEmpty())break
+            if(config!=null)break
         }
-        val candidates=if(restricted)emptyList() else (found+knownNames(p)).distinct().filter{TargetCatalog.allowed(it.removeSuffix(".txt").removeSuffix(" Target"))}.map{liveTarget(it,p)}.distinctBy{it.files}
+        val proposed=(found+knownNames(p)).map{it.trim()}.distinct().filter{TargetCatalog.allowed(it.removeSuffix(".txt").removeSuffix(" Target"))}
+        val permitted=config?.let{TargetCatalog.permittedNames(it,proposed)}?:proposed
+        val candidates=permitted.map{liveTarget(it,p)}.distinctBy{it.label}
         val direct=verified(candidates)
-        val published=publishedFor(p)
-        return TargetResult(direct+published,"Таргеты с проверенной прямой загрузкой: "+direct.size+"; опубликованные AutoEq: "+published.size)
+        val notice=when{
+            direct.isNotEmpty()->"Доступные таргеты источника: "+direct.size+" из "+candidates.size
+            candidates.isEmpty()->"Источник не публикует доступные таргеты."
+            else->"Не удалось подтвердить числовые файлы этого источника. Обнови каталог позже."
+        }
+        return TargetResult(direct,notice)
     }
     private fun get(address:String):String {
         val url=URL(address)
@@ -283,13 +275,22 @@ internal object OnlineFr {
         require(out.isNotEmpty()){"Каталог пуст"}
         return ((if(provider==superProvider)seed else emptyList())+out).distinctBy{it.files.take(2)}.sortedBy{it.label.lowercase()}
     }
+    internal fun <T> firstValidTarget(files:List<String>,load:(String)->T):T?{
+        for(file in files){
+            try{return load(file)}
+            catch(e:CancellationException){throw e}
+            catch(e:AccessDenied){throw e}
+            catch(_:Exception){/* other public filename layouts can still be valid */}
+        }
+        return null
+    }
     fun download(entry:RemoteFr):FrCurve {
         require(entry.files.isNotEmpty()){"Нет числового файла"}
         if(entry.autoEqCsv)return FrFormat.parseAutoEq((entry.label+" · "+entry.provider).take(120),get(entry.files.single()),"raw")
         fun fetch(address:String)=try{FrFormat.parse(entry.label,get(address))}catch(e:MissingFile){null}
         val channels=if(entry.target){
-            // Candidate paths identify the same target, never average two versions.
-            listOfNotNull(entry.files.firstNotNullOfOrNull{fetch(it)})
+            // A missing file or non-numeric response must not suppress a valid later path.
+            listOfNotNull(firstValidTarget(entry.files){address->FrFormat.parse(entry.label,get(address))})
         }else {
             val stereo=entry.files.take(2).mapNotNull{fetch(it)}
             if(stereo.isNotEmpty())stereo else entry.files.drop(2).mapNotNull{fetch(it)}
@@ -333,7 +334,7 @@ internal object CurvePickerMemory {
         mutableStateOf(availableProviders.firstOrNull{it.name==saved}?:availableProviders.first())
     }
     var providerMenu by remember{mutableStateOf(false)}
-    var online by remember(target){mutableStateOf(if(target)OnlineFr.initialTargets(provider) else emptyList())}
+    var online by remember(target){mutableStateOf(emptyList<RemoteFr>())}
     var query by remember(target){mutableStateOf(prefs.getString(key("query"),"").orEmpty())}
     var verifiedLive by remember{mutableStateOf(emptyList<RemoteFr>())}
     var checkingLive by remember{mutableStateOf(false)}
