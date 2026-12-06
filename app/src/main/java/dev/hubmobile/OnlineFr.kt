@@ -1,7 +1,6 @@
 package dev.hubmobile
 
 import android.content.SharedPreferences
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,6 +16,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -25,14 +27,13 @@ import java.net.URL
 import java.io.ByteArrayOutputStream
 import kotlin.math.*
 
-internal data class RemoteFr(val label:String,val provider:String,val files:List<String>,val target:Boolean=false,val autoEqCsv:Boolean=false,val browserPage:String?=null,val modelOnly:Boolean=false)
+internal data class RemoteFr(val label:String,val provider:String,val files:List<String>,val target:Boolean=false,val autoEqCsv:Boolean=false){ init { require(files.isNotEmpty()) } }
 internal object OnlineFr {
     private const val superBase="https://squig.link/data/"
     const val crinaclePage="https://graph.hangout.audio/iem/711/"
     data class Provider(val name:String,val bases:List<String>,val indexKey:String?=null)
     private val catalogProviders=listOf(
         Provider("Super* Review · Squiglink",listOf(superBase)),
-        Provider("Crinacle · индекс моделей (без FR)",emptyList(),"crinacle-models"),
         Provider("Hawaii Bad Boy · Squiglink",listOf("https://hbb.squig.link/data/")),
         Provider("Precogvision · Squiglink",listOf("https://precog.squig.link/data/")),
         Provider("RikudouGoku · Squiglink",listOf("https://rg.squig.link/data/")),
@@ -125,18 +126,19 @@ internal object OnlineFr {
     )
     val targets:List<RemoteFr> get()=targetNames.map{RemoteFr(it,"AutoEq · опубликованный таргет",listOf(autoBase+segment(it)+".csv"),true)}
     val commonProvider=Provider("Все опубликованные таргеты / AutoEq",emptyList())
-    val targetProviders get()=listOf(commonProvider,liveCrinacle,liveCrinacle5128)+providers.filter{it!=allPublic&&it.indexKey!="crinacle-models"}+moreTargetSources
-    private fun page(p:Provider)=p.bases.firstOrNull()?.removeSuffix("data/")
-    fun browserPage(p:Provider)=if(p.indexKey=="crinacle-models")crinaclePage else page(p)
-    private fun liveTarget(name:String,p:Provider,browserOnly:Boolean=false):RemoteFr{
-        val label=name.removeSuffix(" Target")
-        val file=segment(label+" Target.txt")
-        return RemoteFr(label,p.name,if(browserOnly)emptyList()else p.bases.flatMap{base->listOf(base+file,base+"targets/"+file)}.distinct(),true,browserPage=page(p))
+    val targetProviders get()=listOf(commonProvider,liveCrinacle,liveCrinacle5128)+providers.filter{it!=allPublic&&it.bases.isNotEmpty()}+moreTargetSources
+    private fun liveTarget(name:String,p:Provider):RemoteFr{
+        val label=name.removeSuffix(".txt").removeSuffix(" Target")
+        val files=TargetCatalog.fileStems(name).flatMap{stem->
+            val file=segment(stem+".txt")
+            p.bases.flatMap{base->listOf(base+file,base+"targets/"+file)}
+        }.distinct()
+        return RemoteFr(label,p.name,files,true)
     }
     private fun knownNames(p:Provider):List<String> = when {
         p==liveCrinacle -> listOf("IEF Neutral 2020","IEF Neutral 2023","IEF Preference 2025","Harman IE 2019 v2","Harman IE 2019","Harman IE 2017","Harman IE 2016","Diffuse Field","Etymotic","Free Field","Innerfidelity ID","Rtings")
         p==liveCrinacle5128 -> listOf("PopAvg-DF (JM-1)","PopAvg-DF (Headphones.com)","IEF Preference 2025 (B&K 5128)","Harman 2025 MoA Average","Harman IE 2019 (B&K 5128)","SoundGuys","LMG 0.6")
-        p.name.startsWith("Hawaii") -> listOf("Bad Guy 2022","Crinacle 2023 Adjusted","Super 2022 Adjusted","Bad Guy","IEF Comp")
+        p.name.startsWith("Hawaii") -> listOf("Bad Guy 2022","Crinacle 2023 Adjusted","Super 2022 Adjusted","Bad Guy","IEF Comp","HBB","MRS","IEF","Timmy","Antdroid","RikudouGoku","Diffuse Field","Etymotic","Free Field","Precog","Redeyes")
         p.name.startsWith("Super*") -> listOf("Super 22","Harman IE 2019")
         p.name.startsWith("Precog") -> listOf("Antdroid","Banbeu","HBB","MRS","Nymz","Precog","RikudouGoku","Tork V5","Harman 2019 IEM","IEF Neutral")
         p.name.startsWith("Timmy") -> listOf("IEF 2023","IEF 2020","Harman IE 2019")
@@ -166,16 +168,22 @@ internal object OnlineFr {
             }
         }
     }
-    fun initialTargets(p:Provider):List<RemoteFr>{
-        if(p==commonProvider)return targets
-        if(p.bases.isEmpty())return publishedFor(p)
-        val known=knownNames(p).filter{TargetCatalog.allowed(it)}.map{liveTarget(it,p,p==liveCrinacle||p==liveCrinacle5128)}
-        return known+publishedFor(p)
-    }
+    fun initialTargets(p:Provider):List<RemoteFr> = publishedFor(p)
     data class TargetResult(val entries:List<RemoteFr>,val notice:String)
-    fun targetCatalog(p:Provider):TargetResult{
-        if(p==commonProvider||p.bases.isEmpty())return TargetResult(initialTargets(p),"Опубликованные числовые кривые AutoEq; учитывай измерительный стенд.")
-        if(p==liveCrinacle||p==liveCrinacle5128)return TargetResult(initialTargets(p),"Таргеты Crinacle: открытие сайта, разрешённый экспорт и импорт файла. Общие таргеты скачиваются напрямую.")
+    /** A live target is listed only after its numeric data parse successfully. */
+    suspend fun verified(entries:List<RemoteFr>):List<RemoteFr> = coroutineScope {
+        entries.chunked(6).flatMap{batch->
+            batch.map{entry->async(Dispatchers.IO){
+                try{download(entry);entry}catch(e:CancellationException){throw e}catch(_:Exception){null}
+            }}.awaitAll().filterNotNull()
+        }
+    }
+    suspend fun targetCatalog(p:Provider):TargetResult{
+        if(p==commonProvider){
+            val extra=verified(listOf(liveTarget("Super 22",superProvider),liveTarget("HBB",catalogProviders.first{it.name.startsWith("Hawaii")})))
+            return TargetResult(targets+extra,"Опубликованные числовые кривые; учитывай измерительный стенд.")
+        }
+        if(p.bases.isEmpty())return TargetResult(initialTargets(p),"Опубликованные числовые кривые AutoEq; учитывай измерительный стенд.")
         val found=mutableListOf<String>();var restricted=false
         for(root in p.bases.map{it.removeSuffix("data/")}.distinct()){
             for(config in listOf(root+"config.js",root+"assets/js/config.js")){
@@ -188,8 +196,10 @@ internal object OnlineFr {
             }
             if(restricted||found.isNotEmpty())break
         }
-        val direct=(found+knownNames(p)).map{it.removeSuffix(" Target")}.distinct().filter{TargetCatalog.allowed(it)}.map{liveTarget(it,p,restricted)}
-        return TargetResult(direct+publishedFor(p),if(restricted)"Источник ограничивает прямую загрузку. Доступны его названия и общие числовые таргеты." else if(found.isEmpty())"Список сайта недоступен. Показаны известные таргеты и опубликованные кривые AutoEq." else "Таргеты сайта: "+direct.size+"; дополнительные кривые AutoEq: "+publishedFor(p).size)
+        val candidates=if(restricted)emptyList() else (found+knownNames(p)).distinct().filter{TargetCatalog.allowed(it)}.map{liveTarget(it,p)}.distinctBy{it.files}
+        val direct=verified(candidates)
+        val published=publishedFor(p)
+        return TargetResult(direct+published,"Таргеты с проверенной прямой загрузкой: "+direct.size+"; опубликованные AutoEq: "+published.size)
     }
     private fun get(address:String):String {
         val url=URL(address)
@@ -214,9 +224,14 @@ internal object OnlineFr {
     private class MissingFile:Exception("Файл отсутствует")
     private class AccessDenied:Exception("HTTP 403 · отказ в прямом доступе к файлу. Сайт при этом может открываться в браузере.")
     /** Legacy Squiglink public directory. Keep source/rig identity visible. */
-    fun catalog(provider:Provider,localIndex:String?=null):List<RemoteFr> {
-        if(provider==allPublic)return catalogProviders.filter{it.indexKey!=null&&it.indexKey!="crinacle-models"}.flatMap{catalog(it,localIndex)}.distinctBy{it.files}.sortedBy{it.label.lowercase()}
-        if(provider.indexKey=="crinacle-models"){val names=JSONObject(requireNotNull(localIndex)).getJSONArray("crinacle-models");return (0 until names.length()).map{i->RemoteFr(names.getString(i),"Crinacle · индекс, не измерение",emptyList(),modelOnly=true)}}
+    suspend fun catalog(provider:Provider,localIndex:String?=null):List<RemoteFr> {
+        if(provider==allPublic)return coroutineScope {
+            val indexed=catalogProviders.filter{it.indexKey!=null}.flatMap{catalog(it,localIndex)}
+            val live=catalogProviders.filter{it.bases.isNotEmpty()}.chunked(4).flatMap{batch->
+                batch.map{p->async(Dispatchers.IO){try{catalog(p,localIndex)}catch(e:CancellationException){throw e}catch(_:Exception){emptyList<RemoteFr>()}}}.awaitAll().flatten()
+            }
+            (indexed+live).distinctBy{it.files}.sortedBy{it.label.lowercase()}
+        }
         provider.indexKey?.let{key->
             val names=JSONObject(requireNotNull(localIndex)).getJSONArray(key)
             val base="https://raw.githubusercontent.com/jaakkopasanen/AutoEq/7ae0f56d53074872b028649617a22bbb4232feb7/results/"+key.split("/").joinToString("/"){segment(it)}+"/"
@@ -269,7 +284,7 @@ internal object OnlineFr {
         return ((if(provider==superProvider)seed else emptyList())+out).distinctBy{it.files.take(2)}.sortedBy{it.label.lowercase()}
     }
     fun download(entry:RemoteFr):FrCurve {
-        require(!entry.modelOnly&&entry.files.isNotEmpty()){"Нет числового файла. Используй разрешённый экспорт."}
+        require(entry.files.isNotEmpty()){"Нет числового файла"}
         if(entry.autoEqCsv)return FrFormat.parseAutoEq((entry.label+" · "+entry.provider).take(120),get(entry.files.single()),"raw")
         fun fetch(address:String)=try{FrFormat.parse(entry.label,get(address))}catch(e:MissingFile){null}
         val channels=if(entry.target){
@@ -311,6 +326,8 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
     var providerMenu by remember{mutableStateOf(false)}
     var online by remember(target){mutableStateOf(if(target)OnlineFr.targets else emptyList())}
     var query by remember{mutableStateOf("")}
+    var verifiedLive by remember{mutableStateOf(emptyList<RemoteFr>())}
+    var checkingLive by remember{mutableStateOf(false)}
     var working by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
     var onlineTab by remember{mutableStateOf(false)}
@@ -325,13 +342,21 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                     online=result.entries;message=result.notice
                 }else{
                     online=withContext(Dispatchers.IO){val index=ctx.assets.open("fr_provider_index.json").bufferedReader().use{it.readText()};OnlineFr.catalog(provider,index)}
-                    message=if(provider.indexKey=="crinacle-models")"Индекс моделей: "+online.size+". Нажми модель, чтобы найти измерение других авторов." else "Моделей / вариантов: "+online.size+if(provider.bases.isNotEmpty()&&online.isNotEmpty()&&online.all{it.autoEqCsv})" · опубликованные CSV AutoEq"else ""
+                    message="Опубликованные CSV и доступные каталоги. Прямые TXT проверяются перед показом."
                 }
             }
-            catch(e:CancellationException){throw e}catch(e:Exception){message="Каталог недоступен: "+(e.message?:"ошибка сети")+". Попробуй другой источник или импорт файла."}finally{working=false}
+            catch(e:CancellationException){throw e}catch(e:Exception){message="Каталог недоступен: "+(e.message?:"ошибка сети")+". Попробуй другой источник."}finally{working=false}
         }
     }
     LaunchedEffect(onlineTab,target,provider){if(onlineTab&&!catalogAttempted)refresh()}
+    LaunchedEffect(onlineTab,target,provider,online,query){
+        verifiedLive=emptyList()
+        if(onlineTab&&!target){
+            val candidates=online.filter{!it.autoEqCsv&&(it.label+" "+it.provider).contains(query,true)}.take(120)
+            checkingLive=candidates.isNotEmpty()
+            try{verifiedLive=OnlineFr.verified(candidates)}finally{checkingLive=false}
+        }else checkingLive=false
+    }
     fun selected(c:FrCurve){putLibrary(prefs,target,c);choose(c)}
     val launcher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null){working=true;scope.launch{
@@ -357,35 +382,25 @@ private fun putLibrary(p:SharedPreferences,target:Boolean,c:FrCurve){
                     }
                 }
                 OutlinedButton({refresh()},enabled=!working){Text("Обновить каталог")}
-                OnlineFr.browserPage(provider)?.let{url->
-                    TextButton({try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){message="Не удалось открыть браузер"}},enabled=!working){Text("Открыть сайт источника")}
-                }
-                TextButton({launcher.launch(arrayOf("*/*"))},enabled=!working){Text("Импорт скачанного TXT / CSV / TSV")}
             }
-            if(onlineTab&&target)Text("Авторские таргеты и общие опубликованные кривые разделены. Учитывай стенд. Если доступен только экспорт на сайте, загрузи файл и импортируй его.",style=MaterialTheme.typography.labelSmall)
-            if(working)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(onlineTab&&target)Text("Только числовые таргеты с прямой загрузкой. Учитывай измерительный стенд.",style=MaterialTheme.typography.labelSmall)
+            if(working||checkingLive)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.labelSmall)
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=300.dp)){
                 if(onlineTab){
-                    val visible=online.filter{(it.label+" "+it.provider).contains(query,true)}
+                    val matching=online.filter{(it.label+" "+it.provider).contains(query,true)}
+                    val visible=if(target)matching else (matching.filter{it.autoEqCsv}+verifiedLive.filter{it in matching}).sortedBy{it.label.lowercase()}
                     items(visible.take(120)){entry->
                         TextButton(onClick={
-                            if(entry.modelOnly){
-                                query=entry.label;provider=OnlineFr.allPublic;online=emptyList();catalogAttempted=false;message="Поиск модели у других авторов"
-                            }else if(entry.files.isEmpty()){
-                                val url=entry.browserPage
-                                if(url!=null)try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)));message="Экспортируй "+entry.label+" на сайте, затем импортируй файл."}catch(e:Exception){message="Не удалось открыть браузер"}
-                            }else{
                             working=true;message="Загрузка "+entry.label
                             scope.launch{
                                 try{val c=withContext(Dispatchers.IO){OnlineFr.download(entry)};selected(c)}
-                                catch(e:CancellationException){throw e}catch(e:Exception){message=(e.message?:"Ошибка скачивания")+(if(entry.browserPage!=null)". Открой сайт источника и импортируй доступный экспорт." else "")}finally{working=false}
+                                catch(e:CancellationException){throw e}catch(e:Exception){message=e.message?:"Ошибка скачивания";online=online.filterNot{it==entry}}finally{working=false}
                             }
-                            }
-                        },enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text(entry.label);Text(entry.provider+(if(entry.modelOnly)" · поиск других измерений" else if(entry.files.isEmpty())" · экспорт через сайт" else ""),style=MaterialTheme.typography.labelSmall)}}
+                        },enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text(entry.label);Text(entry.provider,style=MaterialTheme.typography.labelSmall)}}
                     }
-                    if(visible.size>120)item{Text("Уточни запрос, чтобы показать остальные результаты.")}
-                    if(visible.isEmpty()&&!working)item{Text("Ничего не найдено. Проверь источник или запрос.")}
+                    if(matching.size>120)item{Text("Уточни запрос, чтобы показать остальные результаты.")}
+                    if(visible.isEmpty()&&!working&&!checkingLive)item{Text("Ничего не найдено. Проверь источник или запрос.")}
                 }else{
                     item{TextButton({launcher.launch(arrayOf("*/*"))},enabled=!working){Text("Импорт TXT / CSV / TSV")}}
                     item{TextButton({choose(null)},enabled=!working){Text(if(target)"Без таргета" else "Flat · без измерения")}}
