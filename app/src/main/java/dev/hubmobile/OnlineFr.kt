@@ -5,6 +5,13 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -126,7 +133,12 @@ internal object OnlineFr {
     )
     val targets:List<RemoteFr> get()=targetNames.map{RemoteFr(it,"AutoEq · опубликованный таргет",listOf(autoBase+segment(it)+".csv"),true)}
     val commonProvider=Provider("Все опубликованные таргеты / AutoEq",emptyList())
-    val targetProviders get()=listOf(commonProvider,liveCrinacle,liveCrinacle5128)+providers.filter{it!=allPublic&&it.bases.isNotEmpty()}+moreTargetSources
+    val standardProvider=Provider("Squiglink · стандартные таргеты",emptyList())
+    val standardTargets get()=listOf("Antdroid","Bad Guy","Banbeucmas","Crinacle","Diffuse Field","Etymotic","Free Field","Harman","Innerfidelity ID","Precogvision","Rtings","Sonarworks","Super Review").map{
+        RemoteFr(it,standardProvider.name,listOf("https://raw.githubusercontent.com/squiglink/lab/9ff842c539b058cc726207b689c904c9efff75fd/data/"+segment(it+" Target.txt")),true)
+    }
+    val targetProviders get()=listOf(standardProvider,commonProvider,liveCrinacle,liveCrinacle5128)+providers.filter{it!=allPublic&&it.bases.isNotEmpty()}+moreTargetSources
+    val originalProviders get()=providers.filter{it!=allPublic}
     private fun liveTarget(name:String,p:Provider):RemoteFr{
         val label=name.removeSuffix(".txt").removeSuffix(" Target")
         val files=TargetCatalog.filePaths(name).flatMap{path->
@@ -163,11 +175,14 @@ internal object OnlineFr {
         }
     }
     suspend fun targetCatalog(p:Provider):TargetResult{
-        if(p==commonProvider){
-            val direct=verified(targets)
-            return TargetResult(direct,"Проверенные файлы AutoEq: "+direct.size+" из "+targets.size)
-        }
-        if(p.bases.isEmpty())return TargetResult(emptyList(),"Нет прямых таргетов.")
+        val candidates=targetCandidates(p)
+        val direct=verified(candidates)
+        return TargetResult(direct,"Доступные таргеты: "+direct.size+" из "+candidates.size)
+    }
+    suspend fun targetCandidates(p:Provider):List<RemoteFr>{
+        if(p==standardProvider)return standardTargets
+        if(p==commonProvider)return targets
+        if(p.bases.isEmpty())return emptyList()
         val found=mutableListOf<String>()
         var config:String?=null
         for(root in p.bases.map{it.removeSuffix("data/")}.distinct()){
@@ -184,14 +199,7 @@ internal object OnlineFr {
         }
         val proposed=(found+knownNames(p)).map{it.trim()}.distinct().filter{TargetCatalog.allowed(it.removeSuffix(".txt").removeSuffix(" Target"))}
         val permitted=config?.let{TargetCatalog.permittedNames(it,proposed)}?:proposed
-        val candidates=permitted.map{liveTarget(it,p)}.distinctBy{it.label}
-        val direct=verified(candidates)
-        val notice=when{
-            direct.isNotEmpty()->"Доступные таргеты источника: "+direct.size+" из "+candidates.size
-            candidates.isEmpty()->"Источник не публикует доступные таргеты."
-            else->"Не удалось подтвердить числовые файлы этого источника. Обнови каталог позже."
-        }
-        return TargetResult(direct,notice)
+        return permitted.map{liveTarget(it,p)}.distinctBy{it.label}
     }
     private fun get(address:String):String {
         val url=URL(address)
@@ -324,113 +332,194 @@ internal object CurvePickerMemory {
     fun entryId(entry:RemoteFr)=listOf(entry.provider,entry.label,*entry.files.toTypedArray()).joinToString("\n")
 }
 
+/** Session cache: bounded numeric data, fresh metadata, no permanent negative results. */
+private object PickerCache {
+    private val lock=Any()
+    private val curves=object:LinkedHashMap<RemoteFr,Pair<Long,FrCurve>>(128,.75f,true){
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<RemoteFr,Pair<Long,FrCurve>>?)=size>120
+    }
+    private val catalogs=mutableMapOf<Pair<Boolean,OnlineFr.Provider>,Pair<Long,List<RemoteFr>>>()
+    private val network=Semaphore(6)
+    private val metadata=Semaphore(3)
+    private fun now()=android.os.SystemClock.elapsedRealtime()
+    fun clear(){synchronized(lock){curves.clear();catalogs.clear()}}
+    suspend fun entries(target:Boolean,p:OnlineFr.Provider,index:String):List<RemoteFr>{
+        val key=target to p
+        synchronized(lock){catalogs[key]?.takeIf{now()-it.first<300_000}?.let{return it.second}}
+        val result=metadata.withPermit{withContext(Dispatchers.IO){
+            if(target)OnlineFr.targetCandidates(p) else OnlineFr.catalog(p,index)
+        }}
+        synchronized(lock){catalogs[key]=now() to result}
+        return result
+    }
+    suspend fun curve(entry:RemoteFr):FrCurve{
+        synchronized(lock){curves[entry]?.takeIf{now()-it.first<300_000}?.let{return it.second}}
+        val result=network.withPermit{withContext(Dispatchers.IO){OnlineFr.download(entry)}}
+        synchronized(lock){curves[entry]=now() to result}
+        return result
+    }
+}
+
+internal fun matchesCurve(entry:RemoteFr,query:String)=query.trim().split(Regex("\\s+")).all{word->
+    (entry.label+" "+entry.provider).contains(word,true)
+}
+
 @Composable internal fun CurvePicker(prefs:SharedPreferences,target:Boolean,current:FrCurve?,choose:(FrCurve?)->Unit,close:()->Unit){
     val ctx=LocalContext.current;val scope=rememberCoroutineScope()
-    var local by remember(target){mutableStateOf((listOfNotNull(current)+library(prefs,target)).distinctBy{it.name})}
-    val availableProviders=if(target)OnlineFr.targetProviders else OnlineFr.providers
+    val availableProviders=if(target)OnlineFr.targetProviders else OnlineFr.originalProviders
     fun key(field:String)=CurvePickerMemory.key(target,field)
-    var provider by remember(target){
-        val saved=prefs.getString(key("provider"),null)
-        mutableStateOf(availableProviders.firstOrNull{it.name==saved}?:availableProviders.first())
-    }
-    var providerMenu by remember{mutableStateOf(false)}
-    var online by remember(target){mutableStateOf(emptyList<RemoteFr>())}
+    val local=remember(target,current){(listOfNotNull(current)+library(prefs,target)).distinctBy{it.name}}
     var query by remember(target){mutableStateOf(prefs.getString(key("query"),"").orEmpty())}
-    var verifiedLive by remember{mutableStateOf(emptyList<RemoteFr>())}
-    var checkingLive by remember{mutableStateOf(false)}
+    var search by remember(target){mutableStateOf(query.trim())}
+    LaunchedEffect(query){delay(300);search=query.trim()}
+    var onlineTab by remember(target){mutableStateOf(prefs.getBoolean(key("online"),false))}
+    var expanded by remember(target){
+        val saved=prefs.getStringSet(key("expanded"),null)?.toSet()
+        val previous=prefs.getString(key("provider"),null)
+        mutableStateOf(saved?: (listOfNotNull(previous)+if(target)listOf(OnlineFr.standardProvider.name)else emptyList()).toSet())
+    }
+    var collapsedSearch by remember(search){mutableStateOf(emptySet<String>())}
+    var refresh by remember{mutableIntStateOf(0)}
+    val limits=remember(target,search){mutableStateMapOf<String,Int>()}
+    val catalogs=remember(target,refresh){mutableStateMapOf<String,List<RemoteFr>>()}
+    val results=remember(target,refresh){mutableStateMapOf<String,List<RemoteFr>>()}
+    val counts=remember(target,refresh){mutableStateMapOf<String,Int>()}
+    val catalogBusy=remember(target,refresh){mutableStateMapOf<String,Boolean>()}
+    val verifyBusy=remember(target,refresh){mutableStateMapOf<String,Boolean>()}
+    val errors=remember(target,refresh){mutableStateMapOf<String,String>()}
+    var index by remember{mutableStateOf<String?>(if(target)"" else null)}
+    LaunchedEffect(target){if(!target)index=withContext(Dispatchers.IO){
+        runCatching{ctx.assets.open("fr_provider_index.json").bufferedReader().use{it.readText()}}.getOrDefault("{}")
+    }}
     var working by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
-    var onlineTab by remember(target){mutableStateOf(prefs.getBoolean(key("online"),false))}
     val lastEntry=remember(target,current?.name){
         if(current!=null&&prefs.getString(key("curve"),null)==current.name)prefs.getString(key("entry"),null) else null
     }
-    fun setTab(value:Boolean){
-        onlineTab=value;prefs.edit().putBoolean(key("online"),value).apply()
-    }
-    var catalogAttempted by remember{mutableStateOf(false)}
-    fun refresh(){
-        if(working)return
-        catalogAttempted=true;working=true;message="Загрузка каталога…"
-        scope.launch{
-            try{
-                if(target){
-                    val result=withContext(Dispatchers.IO){OnlineFr.targetCatalog(provider)}
-                    online=result.entries;message=result.notice
-                }else{
-                    online=withContext(Dispatchers.IO){val index=ctx.assets.open("fr_provider_index.json").bufferedReader().use{it.readText()};OnlineFr.catalog(provider,index)}
-                    message="Опубликованные CSV и доступные каталоги. Прямые TXT проверяются перед показом."
-                }
-            }
-            catch(e:CancellationException){throw e}catch(e:Exception){message="Каталог недоступен: "+(e.message?:"ошибка сети")+". Попробуй другой источник."}finally{working=false}
-        }
-    }
-    LaunchedEffect(onlineTab,target,provider){if(onlineTab&&!catalogAttempted)refresh()}
-    LaunchedEffect(onlineTab,target,provider,online,query){
-        verifiedLive=emptyList()
-        if(onlineTab&&!target){
-            val candidates=online.filter{!it.autoEqCsv&&(it.label+" "+it.provider).contains(query,true)}.take(120)
-            checkingLive=candidates.isNotEmpty()
-            try{for(batch in candidates.chunked(6)){verifiedLive=verifiedLive+OnlineFr.verified(batch)}}finally{checkingLive=false}
-        }else checkingLive=false
-    }
-    fun selected(c:FrCurve,entry:RemoteFr?=null){
+    fun setTab(value:Boolean){onlineTab=value;prefs.edit().putBoolean(key("online"),value).apply()}
+    fun selected(c:FrCurve,entry:RemoteFr?=null,group:String?=null){
         putLibrary(prefs,target,c)
-        prefs.edit().putString(key("curve"),c.name).putString(key("entry"),entry?.let{CurvePickerMemory.entryId(it)}).apply()
-        choose(c)
+        val editor=prefs.edit().putString(key("curve"),c.name).putString(key("entry"),entry?.let{CurvePickerMemory.entryId(it)})
+        if(group!=null){expanded=expanded+group;editor.putString(key("provider"),group).putStringSet(key("expanded"),expanded)}
+        editor.apply();choose(c)
     }
-    fun clearSelection(){
-        prefs.edit().remove(key("curve")).remove(key("entry")).apply()
-        choose(null)
-    }
+    fun clearSelection(){prefs.edit().remove(key("curve")).remove(key("entry")).apply();choose(null)}
     val launcher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null){working=true;scope.launch{
-            try{val curve=withContext(Dispatchers.IO){val (name,raw)=ctx.readLocal(uri);FrFormat.parse(name,raw)};selected(curve)}
+            try{val c=withContext(Dispatchers.IO){val (name,raw)=ctx.readLocal(uri);FrFormat.parse(name,raw)};selected(c)}
             catch(e:CancellationException){throw e}catch(e:Exception){message=e.message?:"Ошибка импорта"}finally{working=false}
         }}
     }
-    AlertDialog(onDismissRequest={if(!working)close()},title={Text(if(target)"Target FR" else "Original FR")},text={
-        Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
-            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                FilterChip(!onlineTab,{setTab(false)},label={Text("Локальные")},enabled=!working)
-                FilterChip(onlineTab,{setTab(true)},label={Text("Онлайн")},enabled=!working)
+    availableProviders.forEach{p->
+        val name=p.name
+        val requested=onlineTab&&(name in expanded||search.isNotBlank())
+        val open=onlineTab&&((search.isNotBlank()&&name !in collapsedSearch)||(search.isBlank()&&name in expanded))
+        LaunchedEffect(requested,index,refresh,p){
+            val raw=index
+            if(requested&&raw!=null&&catalogs[name]==null){
+                catalogBusy[name]=true;errors.remove(name)
+                try{catalogs[name]=PickerCache.entries(target,p,raw)}
+                catch(e:CancellationException){throw e}catch(e:Exception){errors[name]=e.message?:"Источник недоступен"}
+                finally{catalogBusy[name]=false}
             }
-            OutlinedTextField(query,{query=it;prefs.edit().putString(key("query"),it).apply()},singleLine=true,label={Text("Поиск")},modifier=Modifier.fillMaxWidth(),enabled=!working)
-            if(onlineTab){
-                Box{
-                    OutlinedButton({providerMenu=true},enabled=!working,modifier=Modifier.fillMaxWidth()){Text(provider.name+" ▾")}
-                    DropdownMenu(providerMenu,{providerMenu=false}){
-                        availableProviders.forEach{p->DropdownMenuItem(text={Text((if(p==provider)"✓ " else "")+p.name)},onClick={
-                            providerMenu=false
-                            if(provider!=p){provider=p;prefs.edit().putString(key("provider"),p.name).apply();online=if(target)OnlineFr.initialTargets(p)else emptyList();catalogAttempted=false;message=""}
-                        })}
-                    }
-                }
-                OutlinedButton({refresh()},enabled=!working){Text("Обновить каталог")}
-            }
-            if(onlineTab&&target)Text("Только числовые таргеты с прямой загрузкой. Учитывай измерительный стенд.",style=MaterialTheme.typography.labelSmall)
-            if(working||checkingLive)LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.labelSmall)
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max=300.dp)){
-                if(onlineTab){
-                    val matching=online.filter{(it.label+" "+it.provider).contains(query,true)}
-                    val visible=if(target)matching else (matching.filter{it.autoEqCsv}+verifiedLive.filter{it in matching}).sortedBy{it.label.lowercase()}
-                    items(visible.take(120)){entry->
-                        TextButton(onClick={
-                            working=true;message="Загрузка "+entry.label
-                            scope.launch{
-                                try{val c=withContext(Dispatchers.IO){OnlineFr.download(entry)};selected(c,entry)}
-                                catch(e:CancellationException){throw e}catch(e:Exception){message=e.message?:"Ошибка скачивания"}finally{working=false}
-                            }
-                        },enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text((if(lastEntry==CurvePickerMemory.entryId(entry))"✓ " else "")+entry.label);Text(entry.provider,style=MaterialTheme.typography.labelSmall)}}
-                    }
-                    if(matching.size>120)item{Text("Уточни запрос, чтобы показать остальные результаты.")}
-                    if(visible.isEmpty()&&!working&&!checkingLive)item{Text("Ничего не найдено. Проверь источник или запрос.")}
-                }else{
-                    item{TextButton({launcher.launch(arrayOf("*/*"))},enabled=!working){Text("Импорт TXT / CSV / TSV")}}
-                    item{TextButton({clearSelection()},enabled=!working){Text((if(current==null)"✓ " else "")+(if(target)"Без таргета" else "Flat · без измерения"))}}
-                    items(local.filter{it.name.contains(query,true)}){curve->TextButton({selected(curve)},enabled=!working,modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text((if(current?.name==curve.name)"✓ " else "")+curve.name);Text("${curve.points.size} точек · сохранено локально",style=MaterialTheme.typography.labelSmall)}}}
+        }
+        val candidates=catalogs[name]
+        val limit=limits[name]?:30
+        LaunchedEffect(open,candidates,search,limit,refresh,p){
+            results[name]=emptyList();counts[name]=0
+            if(open&&candidates!=null){
+                val matching=withContext(Dispatchers.Default){candidates.filter{matchesCurve(it,search)}}
+                counts[name]=matching.size
+                if(matching.isNotEmpty()){
+                    verifyBusy[name]=true
+                    try{
+                        for(batch in matching.take(limit).chunked(6)){
+                            val verified=coroutineScope{batch.map{entry->async{
+                                try{PickerCache.curve(entry);entry}catch(e:CancellationException){throw e}catch(_:Exception){null}
+                            }}.awaitAll().filterNotNull()}
+                            results[name]=results[name].orEmpty()+verified
+                        }
+                    }finally{verifyBusy[name]=false}
                 }
             }
         }
-    },confirmButton={TextButton(close,enabled=!working){Text("Закрыть")}})
+    }
+    Dialog(onDismissRequest={if(!working)close()},properties=DialogProperties(usePlatformDefaultWidth=false)){
+        Surface(Modifier.fillMaxWidth(.96f).fillMaxHeight(.92f),shape=MaterialTheme.shapes.extraLarge,color=MaterialTheme.colorScheme.surfaceContainerHigh){
+            Column(Modifier.fillMaxSize().padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                Text(if(target)"Target FR" else "Original FR",style=MaterialTheme.typography.titleLarge)
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    FilterChip(!onlineTab,{setTab(false)},label={Text("Локальные")},enabled=!working)
+                    FilterChip(onlineTab,{setTab(true)},label={Text("Онлайн")},enabled=!working)
+                    if(onlineTab)TextButton({PickerCache.clear();refresh++},enabled=!working){Text("Обновить")}
+                }
+                OutlinedTextField(query,{query=it;prefs.edit().putString(key("query"),it).apply()},singleLine=true,
+                    label={Text(if(onlineTab)"Поиск по всем источникам" else "Поиск")},modifier=Modifier.fillMaxWidth(),enabled=!working)
+                if(onlineTab)Text(if(search.isBlank())"Раскрой источник для загрузки" else "Поиск во всех каталогах · результаты появляются по мере проверки",style=MaterialTheme.typography.labelSmall)
+                if(working||catalogBusy.values.any{it}||verifyBusy.values.any{it})LinearProgressIndicator(Modifier.fillMaxWidth())
+                if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.labelSmall)
+                LazyColumn(Modifier.weight(1f).fillMaxWidth()){
+                    if(onlineTab){
+                        availableProviders.forEach{p->
+                            val name=p.name
+                            val open=if(search.isNotBlank())name !in collapsedSearch else name in expanded
+                            val visible=results[name].orEmpty()
+                            val loaded=catalogs[name]!=null
+                            val loading=catalogBusy[name]==true||verifyBusy[name]==true
+                            val count=counts[name]?:0
+                            val show=search.isBlank()||!loaded||count>0||loading||errors[name]!=null
+                            if(show){
+                                item(key="header:"+name){
+                                    Row(Modifier.fillMaxWidth().clickable(enabled=!working){
+                                        if(search.isNotBlank())collapsedSearch=if(open)collapsedSearch+name else collapsedSearch-name
+                                        else{
+                                            expanded=if(open)expanded-name else expanded+name
+                                            prefs.edit().putStringSet(key("expanded"),expanded).putString(key("provider"),name).apply()
+                                        }
+                                    }.padding(vertical=10.dp,horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
+                                        Column(Modifier.weight(1f)){
+                                            Text(name,style=MaterialTheme.typography.titleSmall)
+                                            if(loading)Text("Проверка… "+visible.size,style=MaterialTheme.typography.labelSmall)
+                                            else if(loaded&&open)Text("Доступно: "+visible.size,style=MaterialTheme.typography.labelSmall)
+                                        }
+                                        Text(if(open)"▾" else "▸")
+                                    }
+                                    HorizontalDivider()
+                                }
+                                if(open){
+                                    items(visible,key={name+":"+CurvePickerMemory.entryId(it)}){entry->
+                                        TextButton(onClick={
+                                            working=true;message="Загрузка "+entry.label
+                                            scope.launch{
+                                                try{selected(PickerCache.curve(entry),entry,name)}
+                                                catch(e:CancellationException){throw e}catch(e:Exception){message=e.message?:"Ошибка скачивания"}finally{working=false}
+                                            }
+                                        },enabled=!working,modifier=Modifier.fillMaxWidth()){
+                                            Column(Modifier.fillMaxWidth().padding(start=12.dp)){
+                                                Text((if(lastEntry==CurvePickerMemory.entryId(entry))"✓ " else "")+entry.label)
+                                                if(entry.provider!=name)Text(entry.provider,style=MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                    if(!loading&&visible.isEmpty())item(key="empty:"+name){
+                                        Text(errors[name]?:if(loaded)"Нет подтверждённых файлов" else "Загрузка каталога…",Modifier.padding(12.dp),style=MaterialTheme.typography.labelSmall)
+                                    }
+                                    if(count>(limits[name]?:30)&&!loading)item(key="more:"+name){
+                                        TextButton({limits[name]=(limits[name]?:30)+30},enabled=!working){Text("Проверить ещё ("+count+" кандидатов)")}
+                                    }
+                                }
+                            }
+                        }
+                    }else{
+                        item{TextButton({launcher.launch(arrayOf("*/*"))},enabled=!working){Text("Импорт TXT / CSV / TSV")}}
+                        item{TextButton({clearSelection()},enabled=!working){Text((if(current==null)"✓ " else "")+(if(target)"Без таргета" else "Flat · без измерения"))}}
+                        items(local.filter{it.name.contains(query,true)}){curve->TextButton({selected(curve)},enabled=!working,modifier=Modifier.fillMaxWidth()){
+                            Column(Modifier.fillMaxWidth()){Text((if(current?.name==curve.name)"✓ " else "")+curve.name);Text("${curve.points.size} точек · сохранено локально",style=MaterialTheme.typography.labelSmall)}
+                        }}
+                    }
+                }
+                TextButton(close,enabled=!working,modifier=Modifier.align(Alignment.End)){Text("Закрыть")}
+            }
+        }
+    }
 }
