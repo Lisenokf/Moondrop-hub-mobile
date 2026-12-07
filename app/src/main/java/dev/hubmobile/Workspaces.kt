@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -143,7 +144,7 @@ private data class FrTrace(val label:String,val points:List<FrPoint>,val color:C
 }
 
 private data class SavedPeq(val id:String,val name:String,val state:PeqState)
-@Composable internal fun PresetWorkspace(prefs:SharedPreferences,state:PeqState,busy:Boolean,load:(PeqState)->Unit,decode:(String)->PeqState){
+@Composable internal fun PresetWorkspace(prefs:SharedPreferences,state:PeqState,busy:Boolean,canApply:Boolean,load:(PeqState)->Unit,applyPreset:(PeqState)->Unit,decode:(String)->PeqState){
     val ctx=LocalContext.current;val scope=rememberCoroutineScope()
     var message by remember{mutableStateOf("")}
     var libraryReadable by remember{mutableStateOf(true)}
@@ -155,6 +156,7 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
     var naming by remember{mutableStateOf(false)}
     var rename by remember{mutableStateOf<SavedPeq?>(null)}
     var deleting by remember{mutableStateOf<SavedPeq?>(null)}
+    var expandedPreset by remember{mutableStateOf<String?>(null)}
     var exportData by remember{mutableStateOf("")}
     fun store(next:List<SavedPeq>){
         check(libraryReadable){"Библиотека недоступна для записи"}
@@ -192,13 +194,50 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
         OutlinedButton({text("eq",state)},enabled=!io,modifier=Modifier.fillMaxWidth()){Text("Экспорт eq.txt")}
         if(io)LinearProgressIndicator(Modifier.fillMaxWidth())
         items.asReversed().forEach{item->
-            key(item.id){OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                Text(item.name,style=MaterialTheme.typography.titleMedium)
-                Text("${item.state.bands.count{it.type!=0}} полос · TXT Hub",style=MaterialTheme.typography.bodySmall)
-                PresetMiniGraph(item.state.bands)
-                Button({load(item.state)},enabled=!busy&&!io){Text("В редактор")}
-                Row{TextButton({rename=item;naming=true},enabled=!io){Text("Имя")};TextButton({text(item.name,item.state)},enabled=!io){Text("TXT")};TextButton({deleting=item},enabled=!io){Text("Удалить")}}
-            }}}
+            key(item.id){
+                val expanded=expandedPreset==item.id
+                OutlinedCard(Modifier.fillMaxWidth()){
+                    Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        Row(Modifier.fillMaxWidth().clickable{expandedPreset=if(expanded)null else item.id}.padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+                            Column(Modifier.weight(1f)){
+                                Text(item.name,style=MaterialTheme.typography.titleMedium)
+                                Text("${item.state.bands.count{it.type!=0}} полос · TXT Hub",style=MaterialTheme.typography.labelSmall)
+                            }
+                            Text(if(expanded)"▾" else "▸")
+                        }
+                        if(expanded){
+                            val preview=remember(item.state.bands,state.global){item.state.copy(pre=NativePeq.autoPreamp(item.state.bands),global=state.global)}
+                            PresetMiniGraph(preview.bands,155.dp)
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                                Text("Preamp "+fmt(preview.pre,0)+" dB",style=MaterialTheme.typography.labelMedium)
+                                Text("Global "+fmt(preview.global,0)+" dB",style=MaterialTheme.typography.labelMedium)
+                            }
+                            Text("Global — текущий уровень ЦАП; Preamp рассчитывается автоматически.",style=MaterialTheme.typography.labelSmall)
+                            HorizontalDivider()
+                            Row(Modifier.fillMaxWidth()){
+                                listOf("#","Тип","Hz","dB","Q").forEachIndexed{i,v->Text(v,Modifier.weight(if(i==0).5f else 1f),style=MaterialTheme.typography.labelSmall)}
+                            }
+                            preview.bands.forEachIndexed{i,band->
+                                Row(Modifier.fillMaxWidth().padding(vertical=2.dp)){
+                                    listOf((i+1).toString(),NativePeq.names[band.type],if(band.type==0)"—" else band.f.toString(),if(band.type==0||band.type in 4..5)"—" else fmt(band.g,1),if(band.type==0)"—" else fmt(band.q,2)).forEachIndexed{j,v->
+                                        Text(v,Modifier.weight(if(j==0).5f else 1f),style=MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                            HorizontalDivider()
+                        }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            OutlinedButton({load(item.state)},modifier=Modifier.weight(1f),enabled=!busy&&!io,contentPadding=PaddingValues(5.dp)){Text("В редактор")}
+                            Button({applyPreset(item.state)},modifier=Modifier.weight(1f),enabled=canApply&&!busy&&!io,contentPadding=PaddingValues(5.dp)){Text("Применить")}
+                        }
+                        if(expanded)Row{
+                            TextButton({rename=item;naming=true},enabled=!io){Text("Имя")}
+                            TextButton({text(item.name,item.state)},enabled=!io){Text("Экспорт")}
+                            TextButton({deleting=item},enabled=!io){Text("Удалить")}
+                        }
+                    }
+                }
+            }
         }
         HorizontalDivider()
         Text("Восстановление фильтров",style=MaterialTheme.typography.titleMedium)
@@ -206,7 +245,7 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
             OutlinedButton({try{load(decode(prefs.getString(key,null)?:error("Нет копии")))}catch(e:Exception){message=e.message?:"Ошибка"}},enabled=!busy&&!io&&prefs.contains(key),modifier=Modifier.fillMaxWidth()){Text(label)}
         }
         if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.bodySmall)
-        Text("Пресеты хранят только восемь полос в формате TXT Hub. Global Gain остаётся текущим, Preamp вычисляется по суммарному PEQ при загрузке. Загрузка не отправляет команды в ЦАП.",style=MaterialTheme.typography.labelSmall)
+        Text("Пресеты хранят только восемь полос в формате TXT Hub. Global Gain остаётся текущим, Preamp вычисляется по суммарному PEQ при загрузке. «В редактор» не отправляет команды в ЦАП. «Применить» открывает подтверждение временной записи на главном экране, без flash.",style=MaterialTheme.typography.labelSmall)
     }
     if(naming){
         var name by remember(rename?.id){mutableStateOf(rename?.name?:"Новый пресет")}
@@ -229,7 +268,7 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
     TextButton({try{raw=PeqTextFormat.exportHub(state);save.launch("eq.txt")}catch(e:Exception){onStatus(e.message?:"Ошибка экспорта")}},enabled=enabled,contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)){Text("TXT",fontSize=11.sp)}
 }
 
-@Composable private fun PresetMiniGraph(bands:List<Band>){
+@Composable private fun PresetMiniGraph(bands:List<Band>,height:androidx.compose.ui.unit.Dp=78.dp){
     val color=MaterialTheme.colorScheme.primary
     val grid=MaterialTheme.colorScheme.outlineVariant
     val ink=MaterialTheme.colorScheme.onSurfaceVariant
@@ -238,7 +277,7 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
         ((0..256).map{20.0*1000.0.pow(it/256.0)}+bands.filter{it.type!=0}.map{it.f.toDouble()}).distinct().sorted().map{f->f to coeffs.sumOf{NativePeq.db(it,f)}}
     }
     val scale=remember(samples){max(6.0,ceil((samples.maxOfOrNull{abs(it.second)}?:0.0)/3)*3)}
-    Canvas(Modifier.fillMaxWidth().height(78.dp)){
+    Canvas(Modifier.fillMaxWidth().height(height)){
         val left=24.dp.toPx();val right=size.width-7.dp.toPx();val top=5.dp.toPx();val bottom=size.height-15.dp.toPx()
         if(right<=left||bottom<=top)return@Canvas
         fun x(f:Double)=left+(right-left)*(ln(f/20)/ln(1000.0)).toFloat()
