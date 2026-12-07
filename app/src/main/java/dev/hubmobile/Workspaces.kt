@@ -285,10 +285,6 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
                             PreviewParam("Gain",if(band.type in 4..5)"—" else fmt(band.g)+" dB",Modifier.weight(1f))
                             PreviewParam("Q",fmt(band.q,2),Modifier.weight(1f))
                         }
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                            PreviewParam("Global · текущий",fmt(global,0)+" dB",Modifier.weight(1f))
-                            PreviewParam("Preamp · авто",fmt(preview.pre,0)+" dB",Modifier.weight(1f))
-                        }
                     }}
                     if(wide)Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(10.dp)){graphPart(Modifier.weight(1f).fillMaxHeight());mixPart(Modifier.weight(1f).fillMaxHeight())}
                     else if(maxHeight<330.dp)Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){graphPart(Modifier.fillMaxWidth().height(200.dp));mixPart(Modifier.fillMaxWidth().height(200.dp))}
