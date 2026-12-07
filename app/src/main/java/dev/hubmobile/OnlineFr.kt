@@ -251,6 +251,21 @@ internal object OnlineFr {
         if(localIndex!=null&&key!=null){val fallback=catalogProviders.firstOrNull{it.indexKey==key};if(fallback!=null)return catalog(fallback,localIndex)}
         throw IllegalStateException("Не удалось загрузить каталог "+provider.name,last)
     }
+    /** Keep live and independently published measurements in one author section. */
+    suspend fun originalCandidates(provider:Provider,index:String):List<RemoteFr>{
+        val key=when{
+            provider==superProvider->"Super Review/in-ear"
+            provider.name.startsWith("RikudouGoku")&&provider.bases.isNotEmpty()->"RikudouGoku/in-ear"
+            provider.name.startsWith("Regan Cipher")&&provider.bases.isNotEmpty()->"Regan Cipher/in-ear"
+            provider.name.startsWith("Hi End Portable")&&provider.bases.isNotEmpty()->"Hi End Portable/in-ear"
+            else->null
+        }
+        val direct=try{catalog(provider,index)}catch(e:CancellationException){throw e}catch(e:Exception){if(key==null)throw e else emptyList()}
+        val published=key?.let{k->catalogProviders.firstOrNull{it.indexKey==k}}?.let{
+            try{catalog(it,index)}catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
+        }.orEmpty()
+        return (direct+published).distinctBy{it.files}.sortedBy{it.label.lowercase()}
+    }
     fun parseCatalog(raw:String,provider:Provider,baseUrl:String):List<RemoteFr> {
         val root=JSONTokener(raw).nextValue()
         val brands=when(root){is JSONArray->root;is JSONObject->root.optJSONArray("brands")?:error("Неизвестный формат каталога");else->error("Неизвестный формат каталога")}
@@ -347,7 +362,7 @@ private object PickerCache {
         val key=target to p
         synchronized(lock){catalogs[key]?.takeIf{now()-it.first<300_000}?.let{return it.second}}
         val result=metadata.withPermit{withContext(Dispatchers.IO){
-            if(target)OnlineFr.targetCandidates(p) else OnlineFr.catalog(p,index)
+            if(target)OnlineFr.targetCandidates(p) else OnlineFr.originalCandidates(p,index)
         }}
         synchronized(lock){catalogs[key]=now() to result}
         return result
