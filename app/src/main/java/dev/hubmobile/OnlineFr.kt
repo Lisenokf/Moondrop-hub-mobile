@@ -1,7 +1,6 @@
 package dev.hubmobile
 
 import android.content.SharedPreferences
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -69,7 +68,7 @@ internal object OnlineFr {
     private val moreTargetSources=listOf(Provider("Earphones Archive · 5128",listOf("https://earphonesarchive.squig.link/data/")),Provider("Rollo · 711",listOf("https://therollo9.squig.link/data/")),Provider("AudioAmigo · Squiglink",listOf("https://audioamigo.squig.link/data/")))
     private val hosts=(catalogProviders+listOf(liveCrinacle,liveCrinacle5128)+moreTargetSources).flatMap{it.bases}.map{URL(it).host}.toSet()+ "raw.githubusercontent.com"
     private const val autoBase="https://raw.githubusercontent.com/jaakkopasanen/AutoEq/7ae0f56d53074872b028649617a22bbb4232feb7/targets/"
-    fun segment(s:String):String=Uri.encode(s)
+    fun segment(s:String):String=java.net.URLEncoder.encode(s,"UTF-8").replace("+","%20")
     private val superProvider=catalogProviders.first()
     val seed=listOf(RemoteFr("Moondrop Chu 2","Super* Review · Squiglink",listOf(superBase+"Moondrop%20Chu%202%20L.txt",superBase+"Moondrop%20Chu%202%20R.txt")))
     private val targetNames=listOf(
