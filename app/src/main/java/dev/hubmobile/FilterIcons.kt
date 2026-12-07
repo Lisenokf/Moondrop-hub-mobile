@@ -55,7 +55,13 @@ import kotlin.math.*
                 line(x,3f,x,y-2.5f);line(x,y+2.5f,x,21f);drawCircle(color,2.1f*u,pt(x,y),style=Stroke(1.8f*u))
             }
             "apply"->path(4f to 12f,9f to 17f,20f to 6f)
-            "rename"->{path(4f to 16f,4f to 20f,8f to 20f,20f to 8f,16f to 4f,4f to 16f);line(13f,7f,17f,11f)}
+            "rename"->{
+                // Letter A and a text insertion (I-beam) cursor.
+                path(2.5f to 19f,7f to 5f,11.5f to 19f)
+                line(4.5f,13.5f,9.5f,13.5f)
+                line(17.5f,4f,17.5f,20f)
+                line(14f,4f,21f,4f);line(14f,20f,21f,20f)
+            }
             "export"->{line(12f,3f,12f,15f);path(7f to 10f,12f to 15f,17f to 10f);path(4f to 15f,4f to 21f,20f to 21f,20f to 15f)}
             "delete"->{line(3f,6f,21f,6f);path(9f to 6f,9f to 3f,15f to 3f,15f to 6f);path(6f to 6f,7f to 21f,17f to 21f,18f to 6f);line(10f,10f,10f,17f);line(14f,10f,14f,17f)}
             "wave"->{val p=Path();p.moveTo(2*u,12*u);p.cubicTo(5*u,2*u,9*u,2*u,12*u,12*u);p.cubicTo(15*u,22*u,19*u,22*u,22*u,12*u);drawPath(p,color,style=Stroke(1.8f*u,cap=StrokeCap.Round))}
