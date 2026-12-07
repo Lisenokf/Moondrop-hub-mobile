@@ -1,0 +1,37 @@
+name: Publish verified Build 24
+on:
+  push:
+    branches: ['release/v0.15-build24']
+    paths: ['.github/workflows/publish-build24.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 67a5e14cbf39761e48c3b646a904b4f09ba92366
+          persist-credentials: false
+      - name: Download verified APK and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.15.0-alpha-build24
+          sha=67a5e14cbf39761e48c3b646a904b4f09ba92366
+          repo=Lisenokf/Moondrop-hub-mobile
+          gh api "repos/$repo/actions/runs/47930070527" --jq '.head_sha + " " + .conclusion' | grep -Fx "$sha success"
+          gh api "repos/$repo/actions/artifacts/16109991500/zip" > "$RUNNER_TEMP/build24.zip"
+          echo "de0595a043809895afb06382887b925365c5aa94a84eff2567cb84bdb66052e5  $RUNNER_TEMP/build24.zip" | sha256sum -c -
+          unzip -p "$RUNNER_TEMP/build24.zip" app-debug.apk > HubMobile-v0.15-Build24-Signed.apk
+          test -s HubMobile-v0.15-Build24-Signed.apk
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          { cat releases/0.15-build24.md; printf '\n## Catalog changes from Build 23\n\n'; sed -n '3,5p' releases/0.15-build23.md; } > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" HubMobile-v0.15-Build24-Signed.apk --repo "$repo" --target "$sha" --title "Hub Mobile v0.15 Native — Build 24" --notes-file "$RUNNER_TEMP/notes.md" --prerelease
+          gh release view "$tag" --repo "$repo" --json url,assets,tagName
