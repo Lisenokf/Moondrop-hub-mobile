@@ -22,7 +22,7 @@ private data class Plot(val l:Float,val r:Float,val t:Float,val b:Float,val scal
     fun db(y:Float)=center+scale*(1-2*((y-t)/(b-t)).coerceIn(0f,1f)).toDouble()
     fun inside(p:Offset)=p.x in l..r&&p.y in t..b
 }
-@Composable internal fun Graph(s:PeqState,selected:Int,showPre:Boolean,scale:Float,multi:Boolean,modifier:Modifier,change:(Int,Band)->Unit,select:(Int)->Unit,normalization:GraphNormalization?=null,original:FrCurve?=null,target:FrCurve?=null){
+@Composable internal fun Graph(s:PeqState,selected:Int,showPre:Boolean,scale:Float,multi:Boolean,modifier:Modifier,change:(Int,Band)->Unit,select:(Int)->Unit,normalization:GraphNormalization?=null,original:FrCurve?=null,target:FrCurve?=null,readOnly:Boolean=false){
     val primary=MaterialTheme.colorScheme.primary;val grid=MaterialTheme.colorScheme.outlineVariant;val text=MaterialTheme.colorScheme.onSurfaceVariant;val bg=MaterialTheme.colorScheme.surface
     val current by rememberUpdatedState(s);val onChange by rememberUpdatedState(change);val onSelect by rememberUpdatedState(select);val currentScale by rememberUpdatedState(scale);val currentSelection by rememberUpdatedState(selected)
     val currentNorm by rememberUpdatedState(normalization)
@@ -39,7 +39,7 @@ private data class Plot(val l:Float,val r:Float,val t:Float,val b:Float,val scal
                     val nearest=candidates.minByOrNull{i->(g.point(current.bands[i].f.toDouble(),NativePeq.marker(current.bands,i)+((currentCurves.base(current.bands[i].f.toDouble())?:Double.NaN)+current.global))-p).getDistance()}
                     if(nearest!=null&&(g.point(current.bands[nearest].f.toDouble(),NativePeq.marker(current.bands,nearest)+((currentCurves.base(current.bands[nearest].f.toDouble())?:Double.NaN)+current.global))-p).getDistance()<22.dp.toPx())onSelect(nearest)
                     probe=g.frequency(p.x)}}
-        }.pointerInput(Unit){
+        }.then(if(readOnly)Modifier else Modifier.pointerInput(Unit){
             var chosen=-1;var delta=Offset.Zero;var startGain=0.0;var startY=0f
             detectDragGestures(onDragStart={p->val g=Plot(30.dp.toPx(),size.width-14.dp.toPx(),10.dp.toPx(),size.height-22.dp.toPx(),currentScale,currentCurves.center)
                 val candidates=current.bands.indices.filter{current.bands[it].type!=0&&NativePeq.usable(current.bands[it])&&currentCurves.base(current.bands[it].f.toDouble())!=null}
@@ -49,7 +49,7 @@ private data class Plot(val l:Float,val r:Float,val t:Float,val b:Float,val scal
             },onDrag={ch,_->ch.consume();val g=Plot(30.dp.toPx(),size.width-14.dp.toPx(),10.dp.toPx(),size.height-22.dp.toPx(),currentScale,currentCurves.center)
                 if(g.r>g.l&&g.b>g.t){val pt=ch.position+delta;val f=g.frequency(pt.x);probe=f;if(chosen>=0){val band=current.bands[chosen];val next=NativePeq.dragBand(current.bands,chosen,f.roundToInt(),g.db(pt.y)-(currentCurves.base(f)?:return@detectDragGestures)-current.global);onChange(chosen,next)}}
             },onDragEnd={chosen=-1},onDragCancel={chosen=-1})
-        }){
+        })){
             val g=Plot(30.dp.toPx(),size.width-14.dp.toPx(),10.dp.toPx(),size.height-22.dp.toPx(),scale,curves.center);if(g.r<=g.l||g.b<=g.t)return@Canvas
             val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=text.toArgb();textSize=10.sp.toPx()}
             for(i in 0..8){val value=(curves.center)+scale*(1-i/4f);val y=g.y(value);drawLine(if(i==4)text.copy(alpha=.6f)else grid,Offset(g.l,y),Offset(g.r,y),.7.dp.toPx());if(i%2==0)drawContext.canvas.nativeCanvas.drawText(value.toInt().toString(),0f,y+3.dp.toPx(),paint)}
