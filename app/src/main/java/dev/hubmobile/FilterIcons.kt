@@ -1,6 +1,9 @@
 package dev.hubmobile
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -32,6 +35,31 @@ import kotlin.math.*
             1->{line(3f,3f,3f,21f);line(3f,21f,21f,21f);p.moveTo(5*u,15*u);p.cubicTo(9*u,4*u,12*u,18*u,15*u,10*u);p.lineTo(21*u,5*u);drawPath(p,color,style=Stroke(1.6f*u,cap=StrokeCap.Round))}
             2->{p.moveTo(3*u,7*u);p.lineTo(3*u,19*u);p.lineTo(21*u,19*u);p.lineTo(21*u,7*u);p.lineTo(12*u,7*u);p.lineTo(10*u,4*u);p.lineTo(3*u,4*u);p.close();drawPath(p,color,style=Stroke(1.6f*u,join=StrokeJoin.Round))}
             else->{for(i in 0 until 40){val angle=2*PI*i/40;val r=if(i%5 in 1..3)10.0 else 8.0;val x=(12+r*cos(angle)).toFloat()*u;val y=(12+r*sin(angle)).toFloat()*u;if(i==0)p.moveTo(x,y)else p.lineTo(x,y)};p.close();drawPath(p,color,style=Stroke(1.5f*u,join=StrokeJoin.Round));drawCircle(color,3.2f*u,pt(12f,12f),style=Stroke(1.5f*u))}
+        }
+    }
+}
+
+/** Compact outlined actions, with accessible labels in both preset views. */
+@Composable internal fun PresetActionGlyph(action:String,label:String){
+    val color=LocalContentColor.current
+    Canvas(Modifier.size(24.dp).semantics{contentDescription=label}){
+        val u=min(size.width,size.height)/24f
+        fun pt(x:Float,y:Float)=Offset(x*u,y*u)
+        fun line(x:Float,y:Float,x2:Float,y2:Float){drawLine(color,pt(x,y),pt(x2,y2),1.8f*u,StrokeCap.Round)}
+        fun path(vararg points:Pair<Float,Float>){
+            val p=Path();points.forEachIndexed{i,v->if(i==0)p.moveTo(v.first*u,v.second*u)else p.lineTo(v.first*u,v.second*u)}
+            drawPath(p,color,style=Stroke(1.8f*u,cap=StrokeCap.Round,join=StrokeJoin.Round))
+        }
+        when(action){
+            "editor"->for((x,y) in listOf(5f to 8f,12f to 16f,19f to 10f)){
+                line(x,3f,x,y-2.5f);line(x,y+2.5f,x,21f);drawCircle(color,2.1f*u,pt(x,y),style=Stroke(1.8f*u))
+            }
+            "apply"->path(4f to 12f,9f to 17f,20f to 6f)
+            "rename"->{path(4f to 16f,4f to 20f,8f to 20f,20f to 8f,16f to 4f,4f to 16f);line(13f,7f,17f,11f)}
+            "export"->{line(12f,3f,12f,15f);path(7f to 10f,12f to 15f,17f to 10f);path(4f to 15f,4f to 21f,20f to 21f,20f to 15f)}
+            "delete"->{line(3f,6f,21f,6f);path(9f to 6f,9f to 3f,15f to 3f,15f to 6f);path(6f to 6f,7f to 21f,17f to 21f,18f to 6f);line(10f,10f,10f,17f);line(14f,10f,14f,17f)}
+            "wave"->{val p=Path();p.moveTo(2*u,12*u);p.cubicTo(5*u,2*u,9*u,2*u,12*u,12*u);p.cubicTo(15*u,22*u,19*u,22*u,22*u,12*u);drawPath(p,color,style=Stroke(1.8f*u,cap=StrokeCap.Round))}
+            else->{line(5f,5f,19f,19f);line(19f,5f,5f,19f)}
         }
     }
 }
