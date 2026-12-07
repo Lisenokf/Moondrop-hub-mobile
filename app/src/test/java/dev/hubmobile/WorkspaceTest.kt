@@ -131,4 +131,19 @@ class WorkspaceTest{
    assertTrue(OnlineFr.initialTargets(OnlineFr.commonProvider).isEmpty())
    assertTrue(OnlineFr.targetProviders.all{OnlineFr.initialTargets(it).isEmpty()})
  }
+
+ @Test fun crossSourceSearchMatchesMultipleTerms(){
+   val curve=RemoteFr("Moondrop Chu 2","Super Review",listOf("https://example.com/chu.txt"))
+   assertTrue(matchesCurve(curve,"chu super"))
+   assertTrue(matchesCurve(curve,"  MOONDROP   2 "))
+   assertFalse(matchesCurve(curve,"chu hbb"))
+   assertTrue(matchesCurve(curve,""))
+ }
+ @Test fun standardSquiglinkTargetsHaveSeparateSourceAndPinnedFiles(){
+   assertEquals(OnlineFr.standardProvider,OnlineFr.targetProviders.first())
+   assertEquals(13,OnlineFr.standardTargets.size)
+   assertTrue(OnlineFr.standardTargets.all{it.target&&it.provider==OnlineFr.standardProvider.name&&it.files.single().contains("/squiglink/lab/9ff842c539b058cc726207b689c904c9efff75fd/")})
+   assertTrue(OnlineFr.standardTargets.any{it.label=="Bad Guy"})
+   assertFalse(OnlineFr.originalProviders.contains(OnlineFr.allPublic))
+ }
 }
