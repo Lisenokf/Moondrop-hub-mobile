@@ -220,7 +220,7 @@ private data class SavedPeq(val id:String,val name:String,val state:PeqState)
             OutlinedButton({try{load(decode(prefs.getString(key,null)?:error("Нет копии")))}catch(e:Exception){message=e.message?:"Ошибка"}},enabled=!busy&&!io&&prefs.contains(key),modifier=Modifier.fillMaxWidth()){Text(label)}
         }
         if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.bodySmall)
-        Text("Пресеты хранят только восемь полос в формате TXT Hub. Global Gain остаётся текущим, Preamp вычисляется по суммарному PEQ при загрузке. «В редактор» не отправляет команды в ЦАП. «Применить» открывает подтверждение временной записи на главном экране, без flash.",style=MaterialTheme.typography.labelSmall)
+        Text("Пресеты хранят только восемь полос в формате TXT Hub. Global Gain остаётся текущим, Preamp вычисляется по суммарному PEQ при загрузке. «В редактор» не отправляет команды в ЦАП. «Применить» временно записывает PEQ без flash. Подтверждение можно отключить в настройках.",style=MaterialTheme.typography.labelSmall)
     }
     items.firstOrNull{it.id==previewId}?.let{item->
         PresetPreviewDialog(item.name,item.state,state.global,multi,!busy&&!io,canApply&&!busy&&!io,!io,
