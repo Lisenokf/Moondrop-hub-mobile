@@ -60,7 +60,7 @@ class NativeActivity:ComponentActivity(){
     private val autoHandler=Handler(Looper.getMainLooper())
     private val autoTask=Runnable{if(autoApply&&!autoPaused&&autoDraftEligible&&dirty&&!busy&&connected&&foreground&&!connectionDialog)autoGate.ticket()?.let{writeDevice(false,it)}}
     private fun cancelAuto(){autoHandler.removeCallbacks(autoTask)}
-    private fun queueAuto(){cancelAuto();if(autoApply&&!autoPaused&&autoDraftEligible&&dirty&&connected&&!busy&&foreground&&!connectionDialog)autoHandler.postDelayed(autoTask,850)}
+    private fun queueAuto(){cancelAuto();if(autoApply&&!autoPaused&&autoDraftEligible&&dirty&&connected&&!busy&&foreground&&!connectionDialog){if(state.bands.any{it.type!=0&&!NativeWrite.canEncode(it)}){status="Проверь параметры фильтров · автоприменение ждёт исправления";return};autoHandler.postDelayed(autoTask,850)}}
     private fun stopAuto(){autoGate.disable();cancelAuto();autoPaused=true}
     private fun armAuto(){if(autoApply&&connected&&foreground&&!busy&&!permissionPending&&!connectionDialog){autoGate.enable();autoPaused=false}}
     private var autoFault=false
@@ -102,6 +102,11 @@ class NativeActivity:ComponentActivity(){
     }
     private fun edit(v:PeqState){if(busy||v==state)return;val next=v.copy(pre=NativePeq.autoPreamp(v.bands));history.record(state,next,SystemClock.elapsedRealtime());historyVersion++;setDraft(next)}
     private fun setDraft(v:PeqState,schedule:Boolean=true){state=v;dirty=lastHardware?.let{!NativeWrite.sameState(it.state,v)}?:true;autoDraftEligible=schedule;if(schedule)queueAuto()else cancelAuto()}
+    private fun acceptCompensation(v:PeqState){
+        if(busy)return
+        history.boundary();history.record(state,v,SystemClock.elapsedRealtime());history.boundary();historyVersion++
+        setDraft(v,false);status="Эквивалентные полки в редакторе · применить вручную"
+    }
     private fun loadToEditor(v:PeqState){if(busy)return;val next=v.copy(pre=NativePeq.autoPreamp(v.bands),global=state.global);history.boundary();history.record(state,next,SystemClock.elapsedRealtime());history.boundary();historyVersion++;setDraft(next,false);status="Пресет в редакторе · применить вручную"}
     private fun undoEdit(redo:Boolean){if(busy)return;val v=(if(redo)history.redo(state)else history.undo(state))?:return;historyVersion++;setDraft(v.copy(pre=NativePeq.autoPreamp(v.bands)))}
     private fun encode(s:PeqState):String=JSONObject().put("pre",s.pre).put("global",s.global).put("bands",JSONArray().apply{s.bands.forEach{put(JSONObject().put("type",it.type).put("f",it.f).put("g",it.g).put("q",it.q))}}).toString()
@@ -172,7 +177,9 @@ class NativeActivity:ComponentActivity(){
         if(persist&&!flashSections.changed&&!dirty)return
         cancelAuto();history.boundary()
         val baseline=lastHardware?:return
-        val wanted=state;val token=++generation
+        val wanted=state
+        try{NativeWrite.plan(baseline.state,wanted)}catch(e:IllegalArgumentException){status="Запись отменена: "+e.message;return}
+        val token=++generation
         val priorSections=flashSections
         busy=true;status=if(persist)"Проверка перед сохранением…" else "Чтение перед записью…"
         worker.execute{
@@ -188,9 +195,15 @@ class NativeActivity:ComponentActivity(){
                     Thread.sleep(200)
                     val tentative=NativeWrite.plan(baseline.state,wanted)
                     // Live preview does not read all eight filters or firmware every time.
-                    val old=if(persist)session.readAll(::progress) else session.readChanged(baseline,tentative,::progress)
-                    require(old.slot==NativeWrite.SLOT){"Активируйте пользовательский слот 7 в оригинальном Hub"}
-                    require(old.firmware==baseline.firmware&&old.slot==baseline.slot&&NativeWrite.sameState(old.state,baseline.state)){"Настройки ЦАП изменились. Считай устройство заново."}
+                    fun preflight():ReadResult{
+                        val snapshot=if(persist)session.readAll(::progress) else session.readChanged(baseline,tentative,::progress)
+                        NativeWrite.verifySnapshot(baseline,snapshot)
+                        return snapshot
+                    }
+                    val old=try{preflight()}catch(e:NativeWrite.VerificationMismatch){
+                        log("Preflight mismatch: "+e.message+"; retry read only")
+                        Thread.sleep(400);preflight()
+                    }
                     val plan=NativeWrite.plan(old.state,wanted)
                     var actual=old
                     var verified=previous
@@ -204,6 +217,7 @@ class NativeActivity:ComponentActivity(){
                         session.apply(plan,old.state,::progress)
                         pendingVerification=old to plan
                         progress("Проверка временных изменений…")
+                        Thread.sleep(250)
                         actual=session.readChanged(old,plan,::progress)
                         NativeWrite.verify(plan,actual)
                         pendingVerification=null
@@ -219,13 +233,27 @@ class NativeActivity:ComponentActivity(){
                         session.persist(sections)
                     }
                     actual to verified
-                }}catch(e:NativeUsb.ReadTimeout){
+                }}catch(e:Exception){
+                    if(e !is NativeUsb.ReadTimeout&&e !is NativeWrite.VerificationMismatch)throw e
                     val pending=pendingVerification?:throw e
                     // A completed set of writes can be verified without issuing it again.
-                    log("Volatile readback timeout: reopen read-only HID; never replay writes")
+                    log("Volatile readback retry: "+e.message+"; reopen read-only HID; never replay writes")
                     Thread.sleep(500)
-                    val checked=NativeUsb(usb,d,::log,false,guard).use{Thread.sleep(250);it.readChanged(pending.first,pending.second,::progress)}
-                    NativeWrite.verify(pending.second,checked)
+                    fun verifyAgain():ReadResult=NativeUsb(usb,d,::log,false,guard).use{
+                        Thread.sleep(300)
+                        it.readAll(::progress).also{snapshot->
+                            require(snapshot.firmware==pending.first.firmware){"Прошивка изменилась"}
+                            NativeWrite.verify(pending.second,snapshot)
+                            // Untouched coefficient registers must still equal the verified pre-write snapshot.
+                            val changedIndices=pending.second.bands.map{it.first}.toSet()
+                            val expectedRaw=pending.first.rawBands.mapIndexed{i,raw->if(i in changedIndices)snapshot.rawBands[i]else raw}
+                            NativeWrite.verifySnapshot(ReadResult(pending.second.expected,pending.first.firmware,NativeWrite.SLOT,expectedRaw),snapshot)
+                        }
+                    }
+                    val checked=try{verifyAgain()}catch(retry:Exception){
+                        if(retry !is NativeUsb.ReadTimeout&&retry !is NativeWrite.VerificationMismatch)throw retry
+                        log("Volatile second read: "+retry.message);Thread.sleep(650);verifyAgain()
+                    }
                     sections=sections.plus(pending.second)
                     if(persist){
                         // No flash was sent yet. A separate explicit tap may save the verified state.
@@ -238,11 +266,14 @@ class NativeActivity:ComponentActivity(){
                 val savedNow=persist&&sections.changed&&pendingVerification==null
                 val finalResult=if(savedNow){
                     progress("Повторное чтение после сохранения…")
-                    fun reread():ReadResult=NativeUsb(usb,d,::log,false,guard).use{Thread.sleep(350);it.readAll(::progress)}
-                    val after=try{reread()}catch(e:NativeUsb.ReadTimeout){log("Flash readback timeout; reopen once");Thread.sleep(500);reread()}
-                    require(after.slot==NativeWrite.SLOT&&NativeWrite.sameState(result.first.state,after.state)){"Настройки после сохранения отличаются"}
-                    result.second?.let{NativeWrite.verify(it,after)}
-                    require(result.first.rawBands.indices.all{i->result.first.rawBands[i].copyOfRange(8,28).contentEquals(after.rawBands[i].copyOfRange(8,28))}){"Коэффициенты после сохранения отличаются"}
+                    fun reread():ReadResult=NativeUsb(usb,d,::log,false,guard).use{
+                        Thread.sleep(350)
+                        it.readAll(::progress).also{after->NativeWrite.verifySnapshot(result.first,after);result.second?.let{plan->NativeWrite.verify(plan,after)}}
+                    }
+                    val after=try{reread()}catch(e:Exception){
+                        if(e !is NativeUsb.ReadTimeout&&e !is NativeWrite.VerificationMismatch)throw e
+                        log("Flash readback retry: "+e.message+"; reopen read-only");Thread.sleep(650);reread()
+                    }
                     sections=NativeWrite.FlashSections()
                     after to null
                 }else result
@@ -298,7 +329,7 @@ class NativeActivity:ComponentActivity(){
             Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("FreeDSP Mini",style=MaterialTheme.typography.titleLarge);Text(if(connected)if(tab==0)"Подключено" else details else status,style=MaterialTheme.typography.labelSmall,maxLines=1)};if(tab==0)TextButton(onClick={if(autoApply)disableAutoFromUi()else autoConfirm=true},enabled=autoApply||!busy,contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Text(if(autoApply)if(autoPaused)"Авто: пауза" else "Авто: вкл" else "Авто: выкл",fontSize=11.sp,maxLines=1,color=if(autoApply)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)};TextButton(onClick={stopAuto();connectionDialog=true;scan(true)},enabled=!busy){Text(if(connected)"USB ✓" else "USB",maxLines=1)}}
             Box(Modifier.weight(1f).fillMaxWidth()){
                 when(tab){
-                    0->Dsp(state,selected,{selected=it},{edit(it)},multi,relativeFaders,norm,originalFr,targetFr,{curvePicker=0},{curvePicker=1})
+                    0->Dsp(state,selected,{selected=it},{edit(it)},multi,relativeFaders,norm,originalFr,targetFr,{curvePicker=0},{curvePicker=1},::acceptCompensation)
                     1->FrWorkspace(state,normLevel,normFreq,normalized,busy,originalFr,targetFr,{curvePicker=0},{curvePicker=1},{selectFr(false,null)},{selectFr(true,null)},{v->loadToEditor(v);tab=0})
                     2->PresetWorkspace(prefs,state,busy,connected&&!permissionPending,multi,{v->loadToEditor(v);tab=0},applyPreset={v->if(connected&&!busy&&!permissionPending){cancelAuto();loadToEditor(v);tab=0;if(dirty)requestApply() else status="Этот пресет уже применён · flash не изменена"}},decode={decode(it)})
                     else->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom=DockClearance),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -349,25 +380,47 @@ class NativeActivity:ComponentActivity(){
 internal val palette=listOf(0xfff1bb73,0xff78c8f2,0xffbe9af3,0xff83dfbe,0xfff192aa,0xff9bc67e,0xffe7d471,0xff91a3f6).map{Color(it)}
 internal fun fmt(v:Double,n:Int=1)=String.format(Locale.US,"%."+n+"f",v)
 internal fun freq(f:Int)=if(f>=1000)fmt(f/1000.0,if(f%1000==0)0 else 1)+"k" else f.toString()
-@Composable private fun Dsp(s:PeqState,selected:Int,select:(Int)->Unit,change:(PeqState)->Unit,multi:Boolean,relativeFaders:Boolean,normalization:GraphNormalization?,original:FrCurve?,target:FrCurve?,pickOriginal:()->Unit,pickTarget:()->Unit){
+@Composable private fun Dsp(s:PeqState,selected:Int,select:(Int)->Unit,change:(PeqState)->Unit,multi:Boolean,relativeFaders:Boolean,normalization:GraphNormalization?,original:FrCurve?,target:FrCurve?,pickOriginal:()->Unit,pickTarget:()->Unit,compensate:(PeqState)->Unit){
     val autoPre=remember(s.bands){NativePeq.autoPreamp(s.bands)}
     var showPre by remember{mutableStateOf(false)};var scale by remember(normalization!=null,original,target){mutableStateOf(if(original!=null||target!=null)24f else if(normalization!=null)10f else 12f)};var editField by remember{mutableStateOf("")};var typeMenu by remember{mutableStateOf(false)};var resetConfirm by remember{mutableStateOf(false)}
     val band=s.bands[selected]
+    var fixDialog by remember{mutableStateOf(false)}
+    val unsafe=remember(s.bands){s.bands.indices.filter{s.bands[it].type!=0&&!NativeWrite.canEncode(s.bands[it])}}
+    val safeGains=remember(band.type,band.f,band.q){if(band.type in listOf(1,3))NativeWrite.safeGains(band)else emptyList()}
     fun update(i:Int,b:Band){change(s.copy(bands=s.bands.mapIndexed{j,v->if(i==j)NativePeq.safe(b)else v}))}
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal=10.dp)){
         val wide=maxWidth>maxHeight&&maxWidth>500.dp
         val compact=maxHeight<390.dp&&!wide
-        val graphPart:@Composable (Modifier)->Unit={mod->Column(mod){Row(verticalAlignment=Alignment.CenterVertically){Text(if(normalization!=null)"PEQ · Normalize" else "PEQ",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium);TextButton({change(s.copy(pre=autoPre))},enabled=kotlin.math.abs(autoPre-s.pre)>.01,contentPadding=PaddingValues(3.dp)){Text("Pre auto "+fmt(autoPre,0)+" dB",fontSize=11.sp)};TextButton({showPre=!showPre},contentPadding=PaddingValues(3.dp)){Text(if(showPre)"✓" else "∿",fontSize=12.sp)};TextButton({scale=if(normalization!=null)when(scale){5f->10f;10f->20f;20f->40f;else->5f}else when(scale){6f->12f;12f->24f;24f->48f;else->6f}},contentPadding=PaddingValues(3.dp)){Text("±"+scale.toInt()+" dB",fontSize=12.sp)}};Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){TextButton(pickOriginal,Modifier.weight(1f).heightIn(min=32.dp),contentPadding=PaddingValues(2.dp)){Text("FR: "+(original?.name?.take(24)?:"Flat"),fontSize=10.sp,maxLines=1)};TextButton(pickTarget,Modifier.weight(1f).heightIn(min=32.dp),contentPadding=PaddingValues(2.dp)){Text("Target: "+(target?.name?.take(24)?:"—"),fontSize=10.sp,maxLines=1)}};Graph(s.copy(pre=autoPre),selected,showPre,scale,multi,Modifier.weight(1f).fillMaxWidth(),{i,b->update(i,b)},select,normalization,original,target)}}
+        val graphPart:@Composable (Modifier)->Unit={mod->Column(mod){Row(verticalAlignment=Alignment.CenterVertically){Text(if(normalization!=null)"PEQ · Normalize" else "PEQ",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium);TextButton({change(s.copy(pre=autoPre))},enabled=kotlin.math.abs(autoPre-s.pre)>.01,contentPadding=PaddingValues(3.dp)){Text("Pre auto "+fmt(autoPre,0)+" dB",fontSize=11.sp)};TextButton({showPre=!showPre},contentPadding=PaddingValues(3.dp)){Text(if(showPre)"✓" else "∿",fontSize=12.sp)};TextButton({scale=if(normalization!=null)when(scale){5f->10f;10f->20f;20f->40f;else->5f}else when(scale){6f->12f;12f->24f;24f->48f;else->6f}},contentPadding=PaddingValues(3.dp)){Text("±"+scale.toInt()+" dB",fontSize=12.sp)}};Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){TextButton(pickOriginal,Modifier.weight(1f).heightIn(min=32.dp),contentPadding=PaddingValues(2.dp)){Text("FR: "+(original?.name?.take(24)?:"Flat"),fontSize=10.sp,maxLines=1)};TextButton(pickTarget,Modifier.weight(1f).heightIn(min=32.dp),contentPadding=PaddingValues(2.dp)){Text("Target: "+(target?.name?.take(24)?:"—"),fontSize=10.sp,maxLines=1)}};Graph(s,selected,showPre,scale,multi,Modifier.weight(1f).fillMaxWidth(),{i,b->update(i,b)},select,normalization,original,target)}}
         val mixPart:@Composable (Modifier)->Unit={mod->Column(mod,verticalArrangement=Arrangement.spacedBy(4.dp)){
             Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(3.dp)){s.bands.forEachIndexed{i,b->Fader(b,i,selected==i,if(multi)palette[i]else MaterialTheme.colorScheme.primary,Modifier.weight(1f).fillMaxHeight(),relativeFaders,{select(i)},{g->select(i);update(i,b.copy(type=if(b.type==0)2 else b.type,g=g))})}}
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){Box(Modifier.weight(1f)){OutlinedButton({typeMenu=true},Modifier.fillMaxWidth(),contentPadding=PaddingValues(3.dp)){FilterGlyph(band.type,MaterialTheme.colorScheme.primary,Modifier.size(28.dp,20.dp))};DropdownMenu(typeMenu,{typeMenu=false}){(DeviceProfile.menuTypes+listOf(band.type)).distinct().forEach{i->DropdownMenuItem(text={Text(listOf("Выключен","Нижняя полка","Пиковый","Верхняя полка","Low Pass","High Pass")[i])},leadingIcon={FilterGlyph(i,MaterialTheme.colorScheme.onSurface,Modifier.size(30.dp,20.dp))},onClick={typeMenu=false;update(selected,band.copy(type=i))})}}};Param("Freq",band.f.toString()+" Hz",Modifier.weight(1.3f)){editField="f"};Param("Gain",if(band.type in 4..5)"—" else fmt(band.g)+" dB",Modifier.weight(1f),enabled=band.type !in 4..5){editField="g"};Param("Q",fmt(band.q,2),Modifier.weight(1f)){editField="q"}}
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){Param("Global",fmt(s.global,0)+" dB",Modifier.weight(1f)){editField="global"};TextButton({resetConfirm=true},Modifier.weight(1f),contentPadding=PaddingValues(3.dp)){Text("Сброс",fontSize=12.sp)}}
-            val bad=s.bands.indices.filter{!NativePeq.q30Fits(s.bands[it])}
-            Text(if(bad.isEmpty())"PEQ · сохранение во flash вручную" else "Проверь Q2.30: "+bad.joinToString{(it+1).toString()},style=MaterialTheme.typography.labelSmall,color=if(bad.isEmpty())MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,maxLines=1)
+            if(unsafe.isEmpty())Text("PEQ · сохранение во flash вручную",style=MaterialTheme.typography.labelSmall)
+            else TextButton({fixDialog=true},contentPadding=PaddingValues(2.dp)){
+                Text("Q2.30 / стабильность · полосы "+unsafe.joinToString{(it+1).toString()}+" · исправить",color=MaterialTheme.colorScheme.error,fontSize=11.sp)
+            }
+            if(safeGains.isNotEmpty())Text("Gain полки: "+fmt(safeGains.first(),1)+" … "+fmt(safeGains.last(),1)+" dB при текущих Hz / Q",style=MaterialTheme.typography.labelSmall,maxLines=1)
         }}
         if(wide)Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(12.dp)){graphPart(Modifier.weight(1f).fillMaxHeight());mixPart(Modifier.weight(1f).fillMaxHeight())}
         else if(compact)Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){graphPart(Modifier.height(210.dp));mixPart(Modifier.height(290.dp))}
         else Column(Modifier.fillMaxSize()){graphPart(Modifier.weight(1f).fillMaxWidth());mixPart(Modifier.weight(1.25f).fillMaxWidth())}
+    }
+    if(fixDialog){
+        val alternative=remember(s){NativeWrite.compensateShelves(s)}
+        val repaired=remember(s){s.bands.mapIndexed{i,b->if(i in unsafe)NativeWrite.nearestGain(b)?.let{b.copy(g=it)}?:b else b}}
+        val canRepair=repaired!=s.bands&&repaired.all{it.type==0||NativeWrite.canEncode(it)}
+        AlertDialog(onDismissRequest={fixDialog=false},title={Text("Проверка коэффициентов DSP")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("Некоторые фильтры выходят за допустимый диапазон коэффициентов или неустойчивы после квантования. Запись заблокирована.")
+            unsafe.forEach{i->
+                val b=s.bands[i];val gain=NativeWrite.nearestGain(b)
+                Text("Полоса "+(i+1)+" · "+fmt(b.g,1)+" dB → "+(gain?.let{fmt(it,1)+" dB"}?:"измени Q / частоту"),style=MaterialTheme.typography.bodySmall)
+            }
+            if(alternative!=null){
+                Text("Эквивалентная полка: "+alternative.changed.joinToString{ i->(i+1).toString()+": "+NativePeq.names[alternative.state.bands[i].type]+" "+fmt(alternative.state.bands[i].g,2)+" dB"}+"; Preamp "+fmt(alternative.state.pre,2)+" dB. Итоговая АЧХ с Preamp сохраняется.")
+                OutlinedButton({fixDialog=false;compensate(alternative.state)},modifier=Modifier.fillMaxWidth()){Text("Компенсировать в редакторе")}
+            }else Text("Точная компенсация недоступна для этих параметров или запаса Preamp.",style=MaterialTheme.typography.labelSmall)
+        }},confirmButton={TextButton({fixDialog=false;change(s.copy(bands=repaired))},enabled=canRepair){Text("Ближайший Gain")}},dismissButton={TextButton({fixDialog=false}){Text("Отмена")}})
     }
     if(resetConfirm)AlertDialog(onDismissRequest={resetConfirm=false},title={Text("Сбросить весь пресет?")},text={Text("Сброс параметров редактора. Если включено автоприменение, изменения также будут переданы в ЦАП.")},confirmButton={TextButton({change(NativePeq.defaults().copy(global=s.global));resetConfirm=false}){Text("Сбросить")}},dismissButton={TextButton({resetConfirm=false}){Text("Отмена")}})
     if(editField.isNotEmpty()){val key=editField;val initial=when(key){"f"->band.f.toString();"g"->fmt(band.g,2);"q"->fmt(band.q,2);else->fmt(s.global,0)}
