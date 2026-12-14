@@ -17,6 +17,39 @@ object NativeWrite {
         coefficients(q)
         return q
     }
+    fun canEncode(b:Band)=runCatching{canonical(b)}.isSuccess
+
+    /** Exact wire preflight at the editor's 0.1 dB gain resolution. */
+    fun safeGains(b:Band):List<Double> =
+        ((DeviceProfile.MIN_GAIN*10).roundToInt()..(DeviceProfile.MAX_GAIN*10).roundToInt()).map{it/10.0}
+            .filter{canEncode(b.copy(g=it))}
+
+    fun nearestGain(b:Band):Double?=safeGains(b).minWithOrNull(compareBy<Double>{abs(it-b.g)}.thenBy{abs(it)})
+
+    data class ShelfCompensation(val state:PeqState,val changed:List<Int>,val offset:Double)
+    /**
+     * HS(+g) = LS(-g) + g dB, and conversely.
+     * Transform only unencodable positive shelves; use the preamp register,
+     * not the integer DAC volume. Never raise preamp above 0 dB.
+     * The converted physical filters are visible in the editor and readback.
+     */
+    fun compensateShelves(wanted:PeqState):ShelfCompensation? {
+        val changed=mutableListOf<Int>()
+        var offset=0.0
+        val bands=wanted.bands.mapIndexed{i,b->
+            if(b.type==0||canEncode(b))b else {
+                if(b.type !in listOf(1,3)||b.g<=0||!NativePeq.usable(b))return null
+                val converted=b.copy(type=4-b.type,g=-quant(b.g),q=quant(b.q))
+                if(!canEncode(converted))return null
+                changed.add(i);offset+=quant(b.g);converted
+            }
+        }
+        if(changed.isEmpty())return null
+        val pre=quant(wanted.pre)+offset
+        if(!pre.isFinite()||pre !in -30.0..0.0)return null
+        return ShelfCompensation(wanted.copy(bands=bands,pre=pre),changed,offset)
+    }
+
     fun coefficients(b:Band):IntArray {
         val c=NativePeq.coeff(b)
         val vals=listOf(c[0],c[1],c[2],-c[4],-c[5]).map{floor(it/c[3]*1073741824.0+.5)}
@@ -67,11 +100,31 @@ object NativeWrite {
         val global=if(close(old.global,wanted.global))null else gain(3,wanted.global)
         return Plan(PeqState(bands,if(pre==null)old.pre else quant(wanted.pre),if(global==null)old.global else quant(wanted.global)),changed,pre,global)
     }
+    class VerificationMismatch(message:String):IllegalStateException(message)
+    private fun verified(condition:Boolean,message:()->String){if(!condition)throw VerificationMismatch(message())}
+
     fun verify(plan:Plan,actual:ReadResult){
-        require(actual.slot==SLOT&&sameState(plan.expected,actual.state)){"Параметры после записи не совпали"}
+        verifyState(plan.expected,actual)
         for((i,expected) in plan.bands){
-            val raw=actual.rawBands.getOrNull(i)?:error("Нет сырых данных для проверки полосы "+(i+1))
-            require(raw.size>=35&&raw.copyOfRange(8,28).contentEquals(expected.copyOfRange(8,28))){"Коэффициенты полосы "+(i+1)+" не совпали"}
+            val raw=actual.rawBands.getOrNull(i)
+            verified(raw!=null&&raw.size>=35&&raw.copyOfRange(8,28).contentEquals(expected.copyOfRange(8,28))){
+                "Коэффициенты полосы "+(i+1)+" не совпали"
+            }
         }
+    }
+    fun verifyState(expected:PeqState,actual:ReadResult){
+        verified(actual.slot==SLOT){"Активный слот отличается: "+actual.slot}
+        verified(expected.bands.size==8&&actual.state.bands.size==8){"Неполный набор фильтров"}
+        for(i in expected.bands.indices)verified(sameBand(expected.bands[i],actual.state.bands[i])){
+            "Полоса "+(i+1)+": ожидалось "+expected.bands[i]+", считано "+actual.state.bands[i]
+        }
+        verified(close(expected.pre,actual.state.pre)){"Preamp: ожидалось "+expected.pre+", считано "+actual.state.pre}
+        verified(close(expected.global,actual.state.global)){"Global Gain: ожидалось "+expected.global+", считано "+actual.state.global}
+    }
+    fun verifySnapshot(expected:ReadResult,actual:ReadResult){
+        verified(expected.firmware==actual.firmware&&expected.slot==actual.slot){"Прошивка или слот изменились"}
+        verifyState(expected.state,actual)
+        verified(expected.rawBands.size==8&&actual.rawBands.size==8){"Неполные сырые данные"}
+        for(i in 0..7)verified(expected.rawBands[i].size>=35&&actual.rawBands[i].size>=35&&expected.rawBands[i].copyOfRange(8,28).contentEquals(actual.rawBands[i].copyOfRange(8,28))){"Коэффициенты полосы "+(i+1)+" отличаются от снимка"}
     }
 }
