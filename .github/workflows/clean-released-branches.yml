@@ -1,0 +1,77 @@
+name: Clean released branches
+on:
+  push:
+    branches: [main, 'fix/v0.15-build26-shelf-readback']
+    paths: ['.github/workflows/clean-released-branches.yml']
+  release:
+    types: [published]
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: read
+  actions: read
+concurrency:
+  group: clean-released-branches
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Delete only published, merged temporary branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin --prune --tags
+          repo="$GITHUB_REPOSITORY"
+          main=$(git rev-parse refs/remotes/origin/main)
+          gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | select(.draft == false and .published_at != null) | [.tag_name, ([.assets[] | select(.name | endswith(".apk"))] | length)] | @tsv' > "$RUNNER_TEMP/releases.tsv"
+          gh api --paginate "repos/$repo/branches?per_page=100" --jq '.[] | [.name,.commit.sha,.protected] | @tsv' > "$RUNNER_TEMP/branches.tsv"
+          gh api --paginate "repos/$repo/pulls?state=open&per_page=100" --jq '.[] | .head.ref, .base.ref' > "$RUNNER_TEMP/open-refs.txt"
+          declare -a released=()
+          declare -A published_apk=()
+          while IFS=$'\t' read -r tag apk; do
+            commit=$(git rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) || continue
+            if git merge-base --is-ancestor "$commit" "$main"; then
+              released+=("$commit")
+              if [[ "$apk" -gt 0 ]]; then published_apk["$tag"]="$commit"; fi
+            fi
+          done < "$RUNNER_TEMP/releases.tsv"
+          for entry in "${released[@]}"; do echo "Published ancestry: $entry"; done
+          while IFS=$'\t' read -r name sha protected; do
+            case "$name" in develop/*|fix/*|feature/*|release/*) ;; *) continue ;; esac
+            if [[ "$protected" == true || "$name" == "$GITHUB_REF_NAME" ]] || grep -Fxq -- "$name" "$RUNNER_TEMP/open-refs.txt"; then
+              echo "KEEP $name (protected, active workflow ref or open PR)"
+              continue
+            fi
+            safe=false
+            if git merge-base --is-ancestor "$sha" "$main"; then
+              for release in "${released[@]}"; do
+                if git merge-base --is-ancestor "$sha" "$release"; then safe=true; break; fi
+              done
+            elif [[ "$name" =~ ^release/v0\.15-build([0-9]+)$ ]]; then
+              # Historical one-off publishing branches: only remove if the sole
+              # extra commit adds the expected publisher workflow and its APK exists.
+              number="${BASH_REMATCH[1]}"
+              tag="v0.15.0-alpha-build$number"
+              target="${published_apk[$tag]:-}"
+              if [[ -n "$target" ]] &&
+                 [[ "$(git show -s --format=%P "$sha")" == "$target" ]] &&
+                 [[ "$(git diff --name-status "$target" "$sha")" == "$(printf 'A\t.github/workflows/publish-build%s.yml' "$number")" ]]; then
+                safe=true
+              fi
+            fi
+            if [[ "$safe" != true ]]; then echo "KEEP $name (unreleased or unique work)"; continue; fi
+            # Recheck exact SHA during deletion: never delete a branch updated since inspection.
+            if git push --force-with-lease="refs/heads/$name:$sha" origin ":refs/heads/$name"; then
+              echo "DELETED $name $sha"
+            else
+              echo "::warning::Could not safely delete $name; retained"
+            fi
+          done < "$RUNNER_TEMP/branches.tsv"
