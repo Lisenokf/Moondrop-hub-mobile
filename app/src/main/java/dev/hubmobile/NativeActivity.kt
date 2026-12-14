@@ -141,7 +141,7 @@ class NativeActivity:ComponentActivity(){
                     Thread.sleep(350)
                     attempt()
                 }
-                runOnUiThread{if(!gone&&token==generation){busy=false;if(usb.deviceList.containsKey(d.deviceName)&&usb.hasPermission(d)){state=result.state;lastHardware=result;autoDraftEligible=false;history.clear();historyVersion++;dirty=false;connected=true;if(sameDevice&&priorHardware!=null&&priorVerified!=null&&priorHardware.slot==result.slot&&priorHardware.firmware==result.firmware&&NativeWrite.sameState(priorHardware.state,result.state)&&runCatching{NativeWrite.verify(priorVerified,result)}.isSuccess){verifiedPlan=priorVerified;flashSections=priorFlash};details="FW "+result.firmware+" · слот "+result.slot;status="Считано 8 фильтров";connectionDialog=false;autoFault=false;armAuto();val pending=prefs.getString("pending_flash",null);if(pending!=null&&(prefs.getBoolean("pending_flash_detached",false)||prefs.getString("pending_flash_device",null)!=d.deviceName)){status=if(runCatching{NativeWrite.sameState(decode(pending),result.state)}.getOrDefault(false))"Настройки совпали после переподключения" else "После переподключения параметры отличаются";prefs.edit().remove("pending_flash").remove("pending_flash_device").remove("pending_flash_detached").apply()}}else status="ЦАП отключён"}}
+                runOnUiThread{if(!gone&&token==generation){busy=false;if(usb.deviceList.containsKey(d.deviceName)&&usb.hasPermission(d)){state=result.state;lastHardware=result;autoDraftEligible=false;history.clear();historyVersion++;dirty=false;connected=true;if(sameDevice&&priorHardware!=null&&priorVerified!=null&&priorHardware.slot==result.slot&&priorHardware.firmware==result.firmware&&NativeWrite.sameState(priorHardware.state,result.state)&&runCatching{NativeWrite.verify(priorVerified,result)}.isSuccess){verifiedPlan=priorVerified;flashSections=priorFlash};details="FW "+result.firmware+" · слот "+result.slot;status="Считано 8 фильтров";connectionDialog=false;autoFault=false;armAuto();val pending=prefs.getString("pending_flash",null);if(pending!=null&&(prefs.getBoolean("pending_flash_detached",false)||prefs.getString("pending_flash_device",null)!=d.deviceName)){status=if(runCatching{NativeWrite.sameState(decode(pending),result.state)&&prefs.getString("pending_flash_coefficients",null)?.let{raw->val arr=JSONArray(raw);arr.length()==8&&result.rawBands.size==8&&(0..7).all{i->android.util.Base64.decode(arr.getString(i),android.util.Base64.NO_WRAP).contentEquals(result.rawBands[i].copyOfRange(8,28))}}!=false}.getOrDefault(false))"Настройки совпали после переподключения" else "После переподключения параметры отличаются";prefs.edit().remove("pending_flash").remove("pending_flash_coefficients").remove("pending_flash_device").remove("pending_flash_detached").apply()}}else status="ЦАП отключён"}}
             }catch(e:Exception){log("Read: "+e);runOnUiThread{if(!gone&&token==generation){busy=false;connected=false;status=e.message?:"Ошибка чтения"}}}
         }
     }
@@ -227,7 +227,8 @@ class NativeActivity:ComponentActivity(){
                         NativeWrite.verify(previous,old)
                     }
                     if(persist&&sections.changed){
-                        check(prefs.edit().putString("pending_flash",encode(actual.state)).putString("pending_flash_device",d.deviceName).putBoolean("pending_flash_detached",false).commit()){"Не удалось сохранить ожидаемый пресет"}
+                        val pendingRaw=JSONArray().apply{actual.rawBands.forEach{put(android.util.Base64.encodeToString(it.copyOfRange(8,28),android.util.Base64.NO_WRAP))}}
+                        check(prefs.edit().putString("pending_flash",encode(actual.state)).putString("pending_flash_coefficients",pendingRaw.toString()).putString("pending_flash_device",d.deviceName).putBoolean("pending_flash_detached",false).commit()){"Не удалось сохранить ожидаемый пресет"}
                         mayHaveWritten=true
                         progress("Сохранение в память ЦАП…")
                         session.persist(sections)
@@ -418,6 +419,7 @@ internal fun freq(f:Int)=if(f>=1000)fmt(f/1000.0,if(f%1000==0)0 else 1)+"k" else
             }
             if(alternative!=null){
                 Text("Эквивалентная полка: "+alternative.changed.joinToString{ i->(i+1).toString()+": "+NativePeq.names[alternative.state.bands[i].type]+" "+fmt(alternative.state.bands[i].g,2)+" dB"}+"; Preamp "+fmt(alternative.state.pre,2)+" dB. Итоговая АЧХ с Preamp сохраняется.")
+                Text("После преобразования в редакторе и ЦАП будет показана эквивалентная полка. TXT Hub хранит только фильтры: при новом импорте Preamp вычисляется заново.",style=MaterialTheme.typography.labelSmall)
                 OutlinedButton({fixDialog=false;compensate(alternative.state)},modifier=Modifier.fillMaxWidth()){Text("Компенсировать в редакторе")}
             }else Text("Точная компенсация недоступна для этих параметров или запаса Preamp.",style=MaterialTheme.typography.labelSmall)
         }},confirmButton={TextButton({fixDialog=false;change(s.copy(bands=repaired))},enabled=canRepair){Text("Ближайший Gain")}},dismissButton={TextButton({fixDialog=false}){Text("Отмена")}})
