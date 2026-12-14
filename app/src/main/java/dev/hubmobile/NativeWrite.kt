@@ -100,7 +100,7 @@ object NativeWrite {
         val global=if(close(old.global,wanted.global))null else gain(3,wanted.global)
         return Plan(PeqState(bands,if(pre==null)old.pre else quant(wanted.pre),if(global==null)old.global else quant(wanted.global)),changed,pre,global)
     }
-    class VerificationMismatch(message:String):IllegalStateException(message)
+    class VerificationMismatch(message:String):IllegalArgumentException(message)
     private fun verified(condition:Boolean,message:()->String){if(!condition)throw VerificationMismatch(message())}
 
     fun verify(plan:Plan,actual:ReadResult){
