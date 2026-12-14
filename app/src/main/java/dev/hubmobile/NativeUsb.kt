@@ -44,7 +44,7 @@ class NativeUsb(manager:UsbManager,d:UsbDevice,private val log:(String)->Unit,pr
         // Retry only idempotent reads. Never replay a write or a flash command.
         for(attempt in 1..3){
             if(!guard())throw IOException("USB-сессия остановлена")
-            if(attempt>1){log("Read retry "+attempt+" sub="+sub+" index="+index);SystemClock.sleep(250L*attempt)}
+            if(attempt>1){log("Read retry "+attempt+" sub="+sub+" index="+index);SystemClock.sleep(250L*attempt);drainInput()}
             try{send(NativePeq.packet(sub,index))}catch(e:TransferError){log("Read TX failed: "+e.count);continue}
             val deadline=SystemClock.elapsedRealtime()+1800
             while(SystemClock.elapsedRealtime()<deadline){
@@ -59,11 +59,22 @@ class NativeUsb(manager:UsbManager,d:UsbDevice,private val log:(String)->Unit,pr
         }
         throw ReadTimeout(sub,index)
     }
+    // The protocol has no sequence number. Discard delayed replies only before a new request.
+    private fun drainInput(){
+        val ep=input?:return
+        val buf=ByteArray(maxOf(64,ep.maxPacketSize))
+        repeat(4){
+            if(!guard())throw IOException("USB-сессия остановлена")
+            val count=conn.bulkTransfer(ep,buf,buf.size,40)
+            if(count<=0)return
+            log("Discarded delayed RX "+MainActivity.hex(buf,count))
+        }
+    }
     // Read only the fields involved in a live edit, plus active slot.
     // Remaining fields are the previously verified snapshot, not fresh measurements.
     fun readChanged(base:ReadResult,plan:NativeWrite.Plan,progress:(String)->Unit):ReadResult{
         val slot=NativePeq.u(read(15),4)
-        require(slot==NativeWrite.SLOT){"Активный слот изменился"}
+        if(slot!=NativeWrite.SLOT)throw NativeWrite.VerificationMismatch("Активный слот изменился: "+slot)
         val raw=base.rawBands.toMutableList()
         require(raw.size==8)
         val bands=base.state.bands.toMutableList()
@@ -90,6 +101,7 @@ class NativeUsb(manager:UsbManager,d:UsbDevice,private val log:(String)->Unit,pr
         for((b,_) in gains.filter{decreasing(it)}){send(b);SystemClock.sleep(140)}
         for((i,b) in plan.bands){progress("Запись полосы "+(i+1)+" / 8");send(b);SystemClock.sleep(100);send(NativeWrite.activate(i));SystemClock.sleep(180)}
         for((b,_) in gains.filter{!decreasing(it)}){send(b);SystemClock.sleep(140)}
+        drainInput()
     }
     fun persist(sections:NativeWrite.FlashSections){
         require(writeAllowed&&flashAllowed&&sections.changed)
