@@ -82,4 +82,37 @@ class NativePeqTest {
    assertEquals(0f,DockIndicatorGeometry.highlight(1.5f,3,4),.001f)
    assertEquals(1f,DockIndicatorGeometry.highlight(3.2f,3,4),.001f)
  }
+
+ @Test fun equivalentShelfCompensation(){
+   val shelf=Band(3,8047,1075.0/256,614.0/256)
+   assertFalse(NativeWrite.canEncode(shelf))
+   val wanted=NativePeq.defaults().let{it.copy(bands=it.bands.mapIndexed{i,v->if(i==7)shelf else v},pre=-5.0)}
+   val result=NativeWrite.compensateShelves(wanted)!!
+   assertEquals(listOf(7),result.changed)
+   assertEquals(1,result.state.bands[7].type)
+   assertEquals(-shelf.g,result.state.bands[7].g,1e-12)
+   assertEquals(wanted.pre+shelf.g,result.state.pre,1e-12)
+   for(f in listOf(20.0,100.0,1000.0,8047.0,16000.0,20000.0,48000.0)){
+     assertEquals(NativePeq.response(wanted.bands,f)+wanted.pre,NativePeq.response(result.state.bands,f)+result.state.pre,1e-6)
+   }
+   assertTrue(NativeWrite.plan(NativePeq.defaults(),result.state).changed)
+   assertNull(NativeWrite.compensateShelves(wanted.copy(pre=0.0)))
+   val nearest=NativeWrite.nearestGain(shelf)!!
+   assertTrue(nearest<shelf.g)
+   assertTrue(NativeWrite.canEncode(shelf.copy(g=nearest)))
+   assertFalse(NativeWrite.canEncode(shelf.copy(g=nearest+0.1)))
+ }
+ @Test fun readbackMismatchIdentifiesBandAndRejectsChangedBytes(){
+   val old=NativePeq.defaults()
+   val wanted=old.copy(bands=old.bands.mapIndexed{i,v->if(i==7)Band(3,8042,.5,2.4)else v})
+   val plan=NativeWrite.plan(old,wanted)
+   val raw=List(8){i->if(i==7)plan.bands.single().second else ByteArray(64)}
+   val valid=ReadResult(plan.expected,"0.7",7,raw)
+   NativeWrite.verify(plan,valid)
+   val stale=valid.copy(state=old)
+   try{NativeWrite.verify(plan,stale);fail()}catch(e:NativeWrite.VerificationMismatch){assertTrue(e.message!!.contains("8"))}
+   val corrupted=valid.copy(rawBands=raw.mapIndexed{i,bytes->bytes.copyOf().apply{if(i==7)this[8]=(this[8].toInt() xor 1).toByte()}})
+   try{NativeWrite.verify(plan,corrupted);fail()}catch(e:NativeWrite.VerificationMismatch){assertTrue(e.message!!.contains("8"))}
+   try{NativeWrite.verifySnapshot(valid,corrupted);fail()}catch(e:NativeWrite.VerificationMismatch){assertTrue(e.message!!.contains("8"))}
+ }
 }
